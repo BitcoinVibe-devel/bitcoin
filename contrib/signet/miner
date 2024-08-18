@@ -377,8 +377,8 @@ def do_generate(args):
             return 1
         my_blocks = (start-1, stop, total)
 
-    if args.max_interval < 960:
-        logging.error("--max-interval must be at least 960 (16 minutes)")
+    if args.max_interval < 1:
+        logging.error("--max-interval must be at least 1 second")
         return 1
 
     poolid = get_poolid(args)
