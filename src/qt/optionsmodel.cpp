@@ -257,9 +257,9 @@ OptionsModel::FontChoice OptionsModel::FontChoiceFromString(const QString& s)
 static QString CanonicalMempoolReplacement(const OptionsModel& model)
 {
     switch (model.node().mempool().m_opts.rbf_policy) {
-    case RBFPolicy::Never:  return "never";
-    case RBFPolicy::OptIn:  return "fee,optin";
-    case RBFPolicy::Always: return "fee,-optin";
+    case RBFPolicy::Never:   return "never";
+    case RBFPolicy::OptIn:   return model.node().mempool().m_opts.rbf_feerate_mode ? "feerate,optin" : "fee,optin";
+    case RBFPolicy::Always:  return model.node().mempool().m_opts.rbf_feerate_mode ? "feerate,-optin" : "fee,-optin";
     }
     assert(0);
 }
