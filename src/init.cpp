@@ -746,6 +746,7 @@ void SetupServerArgs(ArgsManager& argsman, bool can_listen_ipc)
     argsman.AddArg("-datacarriercost", strprintf("Treat extra data in transactions as at least N vbytes per actual byte (default: %s)", DEFAULT_WEIGHT_PER_DATA_BYTE / 4.0), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
     argsman.AddArg("-rejectdeadbranches", strprintf("Count data in a conditional branch that a pushed constant makes unreachable as data carrier bytes; the OP_FALSE OP_IF envelope is counted either way (default: %u)", DEFAULT_REJECT_DEAD_BRANCHES), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
     argsman.AddArg("-rejectunprovenkeys", strprintf("Add up the multisig keys each input's script leaves unproven beyond %u, and count those past %u in a transaction as data carrier bytes, 33 per key; the keys a script leaves unproven beyond 10 are counted either way (default: %u)", UNPROVEN_KEYS_PER_SCRIPT, MAX_UNPROVEN_KEYS_PER_TX, DEFAULT_REJECT_UNPROVEN_KEYS), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
+    argsman.AddArg("-priorityvsizediscount", strprintf("Discount vsize for transactions with coin-age priority (default: %u)", DEFAULT_PRIORITY_VSIZE_DISCOUNT), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
     argsman.AddArg("-datacarrierfullcount", strprintf("Apply datacarriersize limit to all known datacarrier methods (default: %u)", DEFAULT_DATACARRIER_FULLCOUNT), ArgsManager::ALLOW_ANY | (DEFAULT_DATACARRIER_FULLCOUNT ? uint32_t{ArgsManager::DEBUG_ONLY} : 0), OptionsCategory::NODE_RELAY);
     argsman.AddArg("-rejectfakeoutputs", strprintf("Count outputs whose hash or key is data as data carrier bytes (default: %u)", DEFAULT_REJECT_FAKE_OUTPUTS), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
     argsman.AddArg("-datacarriersize",
@@ -907,6 +908,7 @@ void InitParameterInteraction(ArgsManager& args)
         args.SoftSetArg("-permitephemeral", "anchor,send,dust");
         args.SoftSetArg("-spkreuse", "allow");
         args.SoftSetArg("-blockprioritysize", "0");
+        args.SoftSetArg("-priorityvsizediscount", "0");
         args.SoftSetArg("-blockmaxsize", "4000000");
         args.SoftSetArg("-blockmaxweight", "4000000");
     }
@@ -1251,6 +1253,8 @@ bool AppInitParameterInteraction(const ArgsManager& args)
     if (auto err = args.AssignIntArgToVar("unprovenfieldallowance", g_unproven_field_allowance); !err) {
         return InitError(util::ErrorString(err));
     }
+
+    g_priority_vsize_discount = args.GetBoolArg("-priorityvsizediscount", DEFAULT_PRIORITY_VSIZE_DISCOUNT);
 
     g_reject_dead_branches = args.GetBoolArg("-rejectdeadbranches", g_reject_dead_branches);
     g_reject_unproven_keys = args.GetBoolArg("-rejectunprovenkeys", g_reject_unproven_keys);
