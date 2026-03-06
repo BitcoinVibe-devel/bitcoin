@@ -7,6 +7,7 @@
 #include <util/mempressure.h>
 
 #include <logging.h>
+#include <util/byte_units.h>
 
 #ifdef HAVE_LINUX_SYSINFO
 #include <sys/sysinfo.h>
@@ -21,7 +22,7 @@
 #include <cstdio>
 #include <cstring>
 
-size_t g_low_memory_threshold{0};
+size_t g_low_memory_threshold{256_MiB};
 
 uint64_t GetAvailableSystemMemory()
 {
