@@ -95,8 +95,8 @@ static constexpr bool DEFAULT_REJECT_TOKENS{true};
 static constexpr bool DEFAULT_REJECT_FAKE_OUTPUTS{true};
 /** Default for -subdustfeepenalty */
 static constexpr bool DEFAULT_SUBDUSTFEEPENALTY{true};
-/** Default for -priorityvsizediscount */
-static constexpr bool DEFAULT_PRIORITY_VSIZE_DISCOUNT{true};
+/** Default for -coinblocksvsizediscount */
+static constexpr bool DEFAULT_COINBLOCKS_VSIZE_DISCOUNT{true};
 
 // NOTE: Changes to these three require manually adjusting doc in init.cpp
 /** Default for -permitephemeral=send */
