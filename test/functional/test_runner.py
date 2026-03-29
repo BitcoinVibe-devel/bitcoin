@@ -432,6 +432,7 @@ BASE_SCRIPTS = [
     'mempool_compatibility.py',
     'mempool_accept_wtxid.py',
     'mempool_dust.py',
+    'mempool_net_negative_inputs.py',
     'mempool_scriptsig_cost.py',
     'mining_weight_paths.py',
     'rpc_psbt_scriptsig_cost.py',
