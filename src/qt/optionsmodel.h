@@ -92,6 +92,7 @@ public:
         rejectparasites,        // bool
         rejecttokens,           // bool
         subdustfeepenalty,      // bool
+        rejectnetnegativeinputs,    // bool
         rejectspkreuse,         // bool
         minrelaytxfee,
         minrelaycoinblocks,
