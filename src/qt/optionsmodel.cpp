@@ -93,6 +93,7 @@ static const char* SettingName(OptionsModel::OptionID option)
     case OptionsModel::rejectparasites: return "rejectparasites";
     case OptionsModel::rejecttokens: return "rejecttokens";
     case OptionsModel::subdustfeepenalty: return "subdustfeepenalty";
+    case OptionsModel::rejectnetnegativeinputs: return "rejectnetnegativeinputs";
     case OptionsModel::rejectspkreuse: return "rejectspkreuse";
     case OptionsModel::minrelaytxfee: return "minrelaytxfee";
     case OptionsModel::minrelaycoinblocks: return "minrelaycoinblocks";
@@ -736,6 +737,8 @@ QVariant OptionsModel::getOption(OptionID option, const std::string& suffix) con
         return node().mempool().m_opts.reject_tokens;
     case subdustfeepenalty:
         return node().mempool().m_opts.subdustfeepenalty;
+    case rejectnetnegativeinputs:
+        return node().mempool().m_opts.reject_net_negative_inputs;
     case rejectspkreuse:
         return f_rejectspkreuse;
     case minrelaytxfee:
@@ -1186,6 +1189,15 @@ bool OptionsModel::setOption(OptionID option, const QVariant& value, const std::
     case subdustfeepenalty:
         apply_policy("subdustfeepenalty", UniValue(value.toBool()));
         break;
+    case rejectnetnegativeinputs:
+    {
+        if (changed()) {
+            const bool nv = value.toBool();
+            node().mempool().m_opts.reject_net_negative_inputs = nv;
+            node().updateRwSetting("rejectnetnegativeinputs", nv);
+        }
+        break;
+    }
     case rejectspkreuse:
         if (changed()) {
             const bool fNewValue = value.toBool();

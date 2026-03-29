@@ -139,6 +139,7 @@ private:
     QCheckBox *rejectparasites;
     QCheckBox *rejecttokens;
     QCheckBox *subdustfeepenalty;
+    QCheckBox *rejectnetnegativeinputs;
     QCheckBox *rejectspkreuse;
     BitcoinAmountField *minrelaytxfee;
     BitcoinAmountField *minrelaycoinblocks;
