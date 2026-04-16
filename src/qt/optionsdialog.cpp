@@ -77,7 +77,7 @@ ModScrollArea *ModScrollArea::fromWidget(QWidget * const parent, QWidget * const
 
 QSize ModScrollArea::minimumSizeHint() const
 {
-    auto w = std::max(widget()->minimumSizeHint().width(), m_reserved_width);
+    auto w = std::max(widget()->minimumSizeHint().width(), m_reserved_min_width);
     w += verticalScrollBar()->sizeHint().width();
     const auto h = fontMetrics().height() * 2;
     return QSize(w, h);
@@ -86,7 +86,7 @@ QSize ModScrollArea::minimumSizeHint() const
 QSize ModScrollArea::sizeHint() const
 {
     QSize sz = widget()->sizeHint();
-    sz.rwidth() = std::max(sz.width(), m_reserved_width);
+    sz.rwidth() = std::max(sz.width(), m_reserved_hint_width);
     sz.rwidth() += verticalScrollBar()->sizeHint().width();
     return sz;
 }
@@ -196,10 +196,10 @@ static QVBoxLayout *createCollapsibleGroup(QVBoxLayout *parentLayout, const QStr
     auto *toggle = new QToolButton(header);
     toggle->setStyleSheet("QToolButton { border: none; font-weight: bold; }");
     toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    toggle->setArrowType(Qt::RightArrow);
+    toggle->setArrowType(Qt::DownArrow);
     toggle->setText(title);
     toggle->setCheckable(true);
-    toggle->setChecked(false);
+    toggle->setChecked(true);
     headerLayout->addWidget(toggle);
 
     auto *line = new QFrame(header);
@@ -213,7 +213,6 @@ static QVBoxLayout *createCollapsibleGroup(QVBoxLayout *parentLayout, const QStr
     parentLayout->addWidget(header);
 
     auto *contentWidget = new QWidget(parentWidget);
-    contentWidget->setVisible(false);
     auto *innerLayout = new QVBoxLayout(contentWidget);
     innerLayout->setContentsMargins(18, 0, 0, 0);
     parentLayout->addWidget(contentWidget);
@@ -528,10 +527,9 @@ OptionsDialog::OptionsDialog(QWidget* parent, bool enableWallet)
         for (auto *t : mempoolToggles) t->setChecked(false);
     });
 
-    for (auto *t : mempoolToggles) t->setChecked(true);
     tabMempool->adjustSize();
-    scrollMempool->setReservedWidth(tabMempool->sizeHint().width());
-    for (auto *t : mempoolToggles) t->setChecked(false);
+    scrollMempool->setReservedWidths(tabMempool->minimumSizeHint().width(), tabMempool->sizeHint().width());
+    mempoolCollapseAll->click();
 
     verticalLayout_Mempool->addItem(new QSpacerItem(20, 40, QSizePolicy::Minimum, QSizePolicy::Expanding));
 
@@ -686,7 +684,7 @@ OptionsDialog::OptionsDialog(QWidget* parent, bool enableWallet)
     scriptsigcost->setMinimum(0.25);
     scriptsigcost->setMaximum(MAX_BLOCK_SERIALIZED_SIZE);
     scriptsigcost->setToolTip(tr("Signature data in pre-segwit inputs is charged 1 vbyte per actual byte, while the equivalent data in a segwit input is charged only 0.25 vB/B. Setting 0.25 vB/B here extends that same discount to pre-segwit inputs, and a higher value biases against them. This only affects how transactions are prioritized for relay and mining; it never changes their consensus weight."));
-    CreateOptionUI(verticalLayout_Spamfiltering, scriptsigcost, tr("Weigh pre-segwit signature data as %s virtual bytes per actual byte."));
+    CreateOptionUI(grpScriptsData, scriptsigcost, tr("Weigh pre-segwit signature data as %s virtual bytes per actual byte."));
     connect(scriptsigcost, QOverload<double>::of(&QDoubleSpinBox::valueChanged), [&](double d){
         const double w = d * 4;
         const double wf = floor(w);
@@ -779,10 +777,9 @@ OptionsDialog::OptionsDialog(QWidget* parent, bool enableWallet)
         for (auto *t : filterToggles) t->setChecked(false);
     });
 
-    for (auto *t : filterToggles) t->setChecked(true);
     tabFilters->adjustSize();
-    scrollFilters->setReservedWidth(tabFilters->sizeHint().width());
-    for (auto *t : filterToggles) t->setChecked(false);
+    scrollFilters->setReservedWidths(tabFilters->minimumSizeHint().width(), tabFilters->sizeHint().width());
+    filterCollapseAll->click();
 
     verticalLayout_Spamfiltering->addStretch(1);
 
