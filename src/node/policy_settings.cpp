@@ -167,6 +167,7 @@ const std::vector<PolicySettingDef> g_registry{
     {"datacarriersize", PolicySettingType::Int},
     {"acceptnonstddatacarrier", PolicySettingType::Bool},
     {"datacarriercost", PolicySettingType::Number},
+    {"scriptsigcost", PolicySettingType::Number},
     // sigops / script
     {"bytespersigop", PolicySettingType::Int},
     {"bytespersigopstrict", PolicySettingType::Int},
@@ -264,6 +265,7 @@ util::Result<UniValue> ReadPolicySetting(NodeContext& node, std::string_view nam
 
     // Settings not backed by live mempool options.
     if (n == "datacarriercost") return UniValue(double(g_weight_per_data_byte) / WITNESS_SCALE_FACTOR);
+    if (n == "scriptsigcost") return UniValue(double(g_weight_per_scriptsig_byte) / WITNESS_SCALE_FACTOR);
     if (n == "bytespersigop") return UniValue((int64_t)nBytesPerSigOp);
     if (n == "bytespersigopstrict") return UniValue((int64_t)nBytesPerSigOpStrict);
     if (n == "maxscriptsize") return UniValue((int64_t)g_script_size_policy_limit);
@@ -330,6 +332,14 @@ util::Result<void> UpdatePolicySetting(NodeContext& node, std::string_view name,
         const int64_t hundredths{std::min(nv.hundredths, max_hundredths)};
         if (auto r{json("datacarriercost", UniValue(double(hundredths) / 100.0))}; !r) return r;
         g_weight_per_data_byte = (hundredths * WITNESS_SCALE_FACTOR + 99) / 100;
+        return {};
+    }
+    if (n == "scriptsigcost") {
+        // Saturate so the weight below fits g_weight_per_scriptsig_byte.
+        constexpr int64_t max_hundredths{(int64_t{std::numeric_limits<unsigned int>::max()} * 100 - 99) / WITNESS_SCALE_FACTOR};
+        const int64_t hundredths{std::min(nv.hundredths, max_hundredths)};
+        if (auto r{json("scriptsigcost", UniValue(double(hundredths) / 100.0))}; !r) return r;
+        g_weight_per_scriptsig_byte = (hundredths * WITNESS_SCALE_FACTOR + 99) / 100;
         return {};
     }
     if (n == "bytespersigop" || n == "bytespersigopstrict") {

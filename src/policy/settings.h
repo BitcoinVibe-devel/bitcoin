@@ -10,6 +10,7 @@ extern unsigned int g_script_size_policy_limit;
 extern unsigned int nBytesPerSigOp;
 extern unsigned int nBytesPerSigOpStrict;
 extern unsigned int g_weight_per_data_byte;
+extern unsigned int g_weight_per_scriptsig_byte;
 extern bool g_reject_dead_branches;
 extern bool g_reject_unknown_scripts;
 extern unsigned int g_unproven_field_allowance;

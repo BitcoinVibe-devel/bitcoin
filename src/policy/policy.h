@@ -71,6 +71,8 @@ static constexpr unsigned int DEFAULT_BYTES_PER_SIGOP{20};
 static constexpr unsigned int DEFAULT_BYTES_PER_SIGOP_STRICT{20};
 /** Default for -datacarriercost (multiplied by WITNESS_SCALE_FACTOR) */
 static constexpr unsigned int DEFAULT_WEIGHT_PER_DATA_BYTE{4};
+/** Default for -scriptsigcost (multiplied by WITNESS_SCALE_FACTOR); neutral, ie no discount */
+static constexpr unsigned int DEFAULT_WEIGHT_PER_SCRIPTSIG_BYTE{WITNESS_SCALE_FACTOR};
 /** Default for -rejectdeadbranches */
 static constexpr bool DEFAULT_REJECT_DEAD_BRANCHES{true};
 /** Default for -rejectunprovenkeys */
@@ -333,8 +335,16 @@ struct DatacarrierInputCache {
  */
 std::pair<size_t, size_t> DatacarrierBytes(const CTransaction& tx, const CCoinsViewCache& view, const std::vector<size_t>& data_outputs, const std::vector<VerifiedKeys>* verified_keys = nullptr, std::vector<DatacarrierInputCache>* input_cache = nullptr, size_t stop_above = std::numeric_limits<size_t>::max());
 
-int32_t CalculateExtraTxWeight(const CTransaction& tx, const CCoinsViewCache& view, const unsigned int weight_per_data_byte, const std::vector<size_t>& data_outputs);
-int32_t CalculateExtraTxWeight(const CTransaction& tx, const std::vector<Coin>& prevouts, const unsigned int weight_per_data_byte, const std::vector<size_t>& data_outputs = {});
-
+/**
+ * Policy-only weight adjustment, relative to the consensus weight of the transaction.
+ *
+ * Data bytes are priced at the higher of weight_per_data_byte and (for legacy
+ * scriptSigs) weight_per_scriptsig_byte, so a scriptSig discount can never be
+ * used to cheapen embedded data. The result may be negative when
+ * weight_per_scriptsig_byte is below WITNESS_SCALE_FACTOR; it never affects
+ * consensus weight, only the vsize used for policy.
+ */
+int32_t CalculateExtraTxWeight(const CTransaction& tx, const CCoinsViewCache& view, const unsigned int weight_per_data_byte, const std::vector<size_t>& data_outputs, const unsigned int weight_per_scriptsig_byte = DEFAULT_WEIGHT_PER_SCRIPTSIG_BYTE);
+int32_t CalculateExtraTxWeight(const CTransaction& tx, const std::vector<Coin>& prevouts, const unsigned int weight_per_data_byte, const std::vector<size_t>& data_outputs = {}, const unsigned int weight_per_scriptsig_byte = DEFAULT_WEIGHT_PER_SCRIPTSIG_BYTE);
 
 #endif // BITCOIN_POLICY_POLICY_H
