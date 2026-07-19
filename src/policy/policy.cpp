@@ -1122,16 +1122,32 @@ std::pair<size_t, size_t> DatacarrierBytes(const CTransaction& tx, const CCoinsV
 }
 
 template <typename SpentScript>
-static int32_t ExtraTxWeight(const CTransaction& tx, SpentScript spent_script, const unsigned int weight_per_data_byte, const std::vector<size_t>& data_outputs)
+static int32_t ExtraTxWeight(const CTransaction& tx, SpentScript spent_script, const unsigned int weight_per_data_byte, const std::vector<size_t>& data_outputs, const unsigned int weight_per_scriptsig_byte = DEFAULT_WEIGHT_PER_SCRIPTSIG_BYTE)
 {
     int64_t mod_weight{0};
 
+    // A scriptSig is only charged the full WITNESS_SCALE_FACTOR in inputs that
+    // are not witness spends, so only those can be repriced.
+    const bool adjust_scriptsig{weight_per_scriptsig_byte != WITNESS_SCALE_FACTOR};
+
     // Add in any extra weight for data bytes
-    if (weight_per_data_byte > 1) {
+    if (weight_per_data_byte > 1 || adjust_scriptsig) {
         for (size_t i{0}; i < tx.vin.size(); ++i) {
             const CTxIn& txin{tx.vin[i]};
             auto[script, consensus_weight_per_byte] = GetScriptForTransactionInput(spent_script(i), txin);
-            if (weight_per_data_byte > consensus_weight_per_byte) {
+            if (adjust_scriptsig && consensus_weight_per_byte == WITNESS_SCALE_FACTOR) {
+                // Reprice the scriptSig, except for data bytes, which stay at
+                // the dearer of the two costs so that repricing the scriptSig
+                // cannot be used to smuggle in cheaper data. The data bytes are
+                // the same the datacarrier count charges for the input, clamped
+                // to the scriptSig's own size.
+                const auto dcb = script.DatacarrierBytes(0, &txin.scriptWitness, FollowDeadBranches(txin));
+                const int64_t sigsize = txin.scriptSig.size();
+                const int64_t data_bytes = std::min<int64_t>(sigsize, int64_t(dcb.first + dcb.second + scriptshape::FieldBudgetBytes(spent_script(i), txin)));
+                const int64_t data_weight = std::max<int64_t>(weight_per_data_byte, weight_per_scriptsig_byte);
+                mod_weight += data_bytes * (data_weight - consensus_weight_per_byte);
+                mod_weight += (sigsize - data_bytes) * (int64_t(weight_per_scriptsig_byte) - consensus_weight_per_byte);
+            } else if (weight_per_data_byte > consensus_weight_per_byte) {
                 const auto dcb = script.DatacarrierBytes(0, &txin.scriptWitness, FollowDeadBranches(txin));
                 // Priced as DatacarrierBytes counts it: the stricter of the script-level count and the field budget.
                 mod_weight += int64_t(std::max(dcb.first, scriptshape::FieldBudgetBytes(utxo.scriptPubKey, txin)) + dcb.second) * (weight_per_data_byte - consensus_weight_per_byte);
@@ -1148,17 +1164,17 @@ static int32_t ExtraTxWeight(const CTransaction& tx, SpentScript spent_script, c
         }
     }
 
-    return int32_t(std::min(mod_weight, int64_t{std::numeric_limits<int32_t>::max()}));
+    return int32_t(std::clamp(mod_weight, int64_t{std::numeric_limits<int32_t>::min()}, int64_t{std::numeric_limits<int32_t>::max()}));
 }
 
-int32_t CalculateExtraTxWeight(const CTransaction& tx, const CCoinsViewCache& view, const unsigned int weight_per_data_byte, const std::vector<size_t>& data_outputs)
+int32_t CalculateExtraTxWeight(const CTransaction& tx, const CCoinsViewCache& view, const unsigned int weight_per_data_byte, const std::vector<size_t>& data_outputs, const unsigned int weight_per_scriptsig_byte)
 {
-    return ExtraTxWeight(tx, [&](size_t i) -> const CScript& { return view.AccessCoin(tx.vin[i].prevout).out.scriptPubKey; }, weight_per_data_byte, data_outputs);
+    return ExtraTxWeight(tx, [&](size_t i) -> const CScript& { return view.AccessCoin(tx.vin[i].prevout).out.scriptPubKey; }, weight_per_data_byte, data_outputs, weight_per_scriptsig_byte);
 }
 
-int32_t CalculateExtraTxWeight(const CTransaction& tx, const std::vector<Coin>& prevouts, const unsigned int weight_per_data_byte, const std::vector<size_t>& data_outputs)
+int32_t CalculateExtraTxWeight(const CTransaction& tx, const std::vector<Coin>& prevouts, const unsigned int weight_per_data_byte, const std::vector<size_t>& data_outputs, const unsigned int weight_per_scriptsig_byte)
 {
-    return ExtraTxWeight(tx, [&](size_t i) -> const CScript& { return prevouts.at(i).out.scriptPubKey; }, weight_per_data_byte, data_outputs);
+    return ExtraTxWeight(tx, [&](size_t i) -> const CScript& { return prevouts.at(i).out.scriptPubKey; }, weight_per_data_byte, data_outputs, weight_per_scriptsig_byte);
 }
 
 bool g_reject_bpub{DEFAULT_REJECT_BPUB};

@@ -97,7 +97,7 @@ private:
     const int64_t nTime;            //!< Local time when entering the mempool
     const uint64_t entry_sequence;  //!< Sequence number used to determine whether this transaction is too recent for relay
     const int64_t sigOpCost;        //!< Total sigop cost
-    const int32_t m_base_extra_weight;       //!< Policy-only extra weight (e.g. datacarrier), never changes
+    const int32_t m_extra_weight;       //!< Policy-only extra weight (e.g. datacarrier), never changes
     int32_t m_coinblocks_weight_discount;    //!< Coinblocks vsize discount (negative or zero), updated as coin age increases
     size_t nModSize;                //!< Cached modified size for priority
     const double entryPriority;     //!< Priority when entering the mempool
@@ -140,7 +140,7 @@ public:
           nTime{time},
           entry_sequence{entry_sequence},
           sigOpCost{sigops_cost},
-          m_base_extra_weight{extra_weight},
+          m_extra_weight{extra_weight},
           m_coinblocks_weight_discount{::g_coinblocks_vsize_discount ?
               CalculateCoinblocksWeightDiscount(coin_age_cache.inputs_coin_age, GetTransactionWeight(*tx),
                   MIN_STANDARD_TX_NONWITNESS_SIZE * WITNESS_SCALE_FACTOR) : 0},
@@ -196,13 +196,16 @@ public:
     const CAmount& GetFee() const { return nFee; }
     int32_t GetTxSize() const
     {
-        return std::max<int32_t>(GetVirtualTransactionSize(SaturatingAdd(SaturatingAdd(nTxWeight, m_base_extra_weight), m_coinblocks_weight_discount), sigOpCost, ::nBytesPerSigOp), 1);
+        // m_extra_weight and m_coinblocks_weight_discount may be negative
+        // (policy discounts), but vsize is consumed as an unsigned size
+        // elsewhere, so it must stay positive.
+        return std::max<int32_t>(GetVirtualTransactionSize(SaturatingAdd(SaturatingAdd(nTxWeight, m_extra_weight), m_coinblocks_weight_discount), sigOpCost, ::nBytesPerSigOp), 1);
     }
     int32_t GetTxWeight() const { return nTxWeight; }
     std::chrono::seconds GetTime() const { return std::chrono::seconds{nTime}; }
     unsigned int GetHeight() const { return entryHeight; }
     uint64_t GetSequence() const { return entry_sequence; }
-    int32_t GetExtraWeight() const { return m_base_extra_weight + m_coinblocks_weight_discount; }
+    int32_t GetExtraWeight() const { return m_extra_weight + m_coinblocks_weight_discount; }
     int64_t GetSigOpCost() const { return sigOpCost; }
     CAmount GetModifiedFee() const { return m_modified_fee; }
     size_t DynamicMemoryUsage() const { return nUsageSize; }
