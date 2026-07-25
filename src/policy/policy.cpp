@@ -875,15 +875,16 @@ std::pair<size_t, size_t> DatacarrierBytes(const CTransaction& tx, const CCoinsV
     return ret;
 }
 
-int32_t CalculateExtraTxWeight(const CTransaction& tx, const CCoinsViewCache& view, const unsigned int weight_per_data_byte, const std::vector<size_t>& data_outputs)
+template <typename SpentScript>
+static int32_t ExtraTxWeight(const CTransaction& tx, SpentScript spent_script, const unsigned int weight_per_data_byte, const std::vector<size_t>& data_outputs)
 {
     int64_t mod_weight{0};
 
     // Add in any extra weight for data bytes
     if (weight_per_data_byte > 1) {
-        for (const CTxIn& txin : tx.vin) {
-            const CTxOut &utxo = view.AccessCoin(txin.prevout).out;
-            auto[script, consensus_weight_per_byte] = GetScriptForTransactionInput(utxo.scriptPubKey, txin);
+        for (size_t i{0}; i < tx.vin.size(); ++i) {
+            const CTxIn& txin{tx.vin[i]};
+            auto[script, consensus_weight_per_byte] = GetScriptForTransactionInput(spent_script(i), txin);
             if (weight_per_data_byte > consensus_weight_per_byte) {
                 const auto dcb = script.DatacarrierBytes(0, &txin.scriptWitness, FollowDeadBranches(txin));
                 mod_weight += int64_t(dcb.first + dcb.second) * (weight_per_data_byte - consensus_weight_per_byte);
@@ -894,12 +895,23 @@ int32_t CalculateExtraTxWeight(const CTransaction& tx, const CCoinsViewCache& vi
             for (size_t i{tx.vout.size()}; i; ) {
                 const CTxOut& txout = tx.vout[--i];
                 const auto dcb = txout.scriptPubKey.DatacarrierBytes(tx.vout.size() - i);
-                mod_weight += int64_t(std::max(dcb.first + dcb.second, data_outputs[i])) * (weight_per_data_byte - WITNESS_SCALE_FACTOR);
+                const size_t counted{data_outputs.empty() ? size_t{0} : data_outputs[i]};
+                mod_weight += int64_t(std::max(dcb.first + dcb.second, counted)) * (weight_per_data_byte - WITNESS_SCALE_FACTOR);
             }
         }
     }
 
     return int32_t(std::min(mod_weight, int64_t{std::numeric_limits<int32_t>::max()}));
+}
+
+int32_t CalculateExtraTxWeight(const CTransaction& tx, const CCoinsViewCache& view, const unsigned int weight_per_data_byte, const std::vector<size_t>& data_outputs)
+{
+    return ExtraTxWeight(tx, [&](size_t i) -> const CScript& { return view.AccessCoin(tx.vin[i].prevout).out.scriptPubKey; }, weight_per_data_byte, data_outputs);
+}
+
+int32_t CalculateExtraTxWeight(const CTransaction& tx, const std::vector<Coin>& prevouts, const unsigned int weight_per_data_byte, const std::vector<size_t>& data_outputs)
+{
+    return ExtraTxWeight(tx, [&](size_t i) -> const CScript& { return prevouts.at(i).out.scriptPubKey; }, weight_per_data_byte, data_outputs);
 }
 
 bool g_reject_bpub{DEFAULT_REJECT_BPUB};
