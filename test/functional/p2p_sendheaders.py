@@ -229,6 +229,7 @@ class SendHeadersTest(BitcoinTestFramework):
         inv_node = self.nodes[0].add_p2p_connection(BaseNode())
         # Make sure NODE_NETWORK is not set for test_node, so no block download
         # will occur outside of direct fetching
+        # P2P_SERVICES also keeps NODE_BLAKE2B, so the peer is not dropped as a pre-fork peer once IBD ends.
         test_node = self.nodes[0].add_p2p_connection(BaseNode(), services=P2P_SERVICES & ~NODE_NETWORK)
 
         self.test_null_locators(test_node, inv_node)
