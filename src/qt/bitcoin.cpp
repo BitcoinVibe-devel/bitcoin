@@ -68,6 +68,10 @@
 #include <QWindow>
 #include <QStyleFactory>
 
+#ifdef Q_OS_ANDROID
+#include <qt/androidwindowchrome.h>
+#endif
+
 // Declare meta types used for QMetaObject::invokeMethod
 Q_DECLARE_METATYPE(bool*)
 Q_DECLARE_METATYPE(CAmount)
@@ -302,6 +306,9 @@ BitcoinApplication::BitcoinApplication()
     setQuitOnLastWindowClosed(false);
     m_system_style_name = style()->objectName();
     m_system_palette = palette();
+#ifdef Q_OS_ANDROID
+    InstallAndroidWindowChrome(*this);
+#endif
 }
 
 void BitcoinApplication::setupPlatformStyle()
