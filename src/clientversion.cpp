@@ -69,11 +69,20 @@ std::string FormatSubVersion(const std::string& name, int nClientVersion, const 
     if (!comments.empty()) comments_str = strprintf("(%s)", Join(comments, "; "));
     std::string ua = strprintf("/%s:%s%s/", name, FormatVersion(nClientVersion), comments_str);
     if (!base_name_only) {
-        static const auto ua_knots = []() -> std::string {
-            const auto pos{CLIENT_BUILD.find(".knots")};
-            return "Knots:" + CLIENT_BUILD.substr(pos + 6) + "/";
-        }();
+        // Append the derivative identifiers, in order of ancestry:
+        //   /Satoshi:<version>/Knots:<knots-release>/Vibe:<vibe-release>/
+        static const auto ua_variant = [](const char* suffix_marker, const char* ua_label) -> std::string {
+            const std::string key{"." + std::string{suffix_marker}};
+            const auto pos{CLIENT_BUILD.find(key)};
+            if (pos == std::string::npos) return {};
+            const auto begin{pos + key.size()};
+            const auto end{CLIENT_BUILD.find('.', begin)};
+            return std::string{ua_label} + ":" + CLIENT_BUILD.substr(begin, end == std::string::npos ? std::string::npos : end - begin) + "/";
+        };
+        static const std::string ua_knots = ua_variant("knots", "Knots");
+        static const std::string ua_vibe = ua_variant("vibe", "Vibe");
         ua += ua_knots;
+        ua += ua_vibe;
     }
     return ua;
 }

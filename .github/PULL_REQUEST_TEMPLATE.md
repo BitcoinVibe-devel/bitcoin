@@ -1,8 +1,12 @@
 <!--
 *** Please remove the following help text before submitting: ***
 
+This repository (Bitcoin Vibe Node) accepts machine-generated (LLM) and other
+unreviewed pull requests. Human-written pull requests intended for upstream
+review belong at https://github.com/bitcoinknots/bitcoin instead.
+
 Please provide clear motivation for your patch and explain how it improves
-Bitcoin Knots user experience or Bitcoin Knots developer experience
+Bitcoin Vibe Node user experience or Bitcoin Vibe Node developer experience
 significantly:
 
 * Any test improvements or new tests that improve coverage are always welcome.

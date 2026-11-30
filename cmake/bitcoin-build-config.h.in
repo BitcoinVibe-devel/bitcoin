@@ -23,8 +23,8 @@
 /* Copyright holder(s) */
 #define COPYRIGHT_HOLDERS_FINAL "@COPYRIGHT_HOLDERS_FINAL@"
 
-/* Replacement for %s in copyright holders string */
-#define COPYRIGHT_HOLDERS_SUBSTITUTION "@CLIENT_NAME@"
+/* Replacement for %s in copyright holders string (pinned to Knots, not CLIENT_NAME) */
+#define COPYRIGHT_HOLDERS_SUBSTITUTION "@COPYRIGHT_HOLDERS_NAME@"
 
 /* Copyright year */
 #define COPYRIGHT_YEAR @COPYRIGHT_YEAR@

@@ -1,3 +1,16 @@
+> **This is the Bitcoin Vibe Node tree.** Bitcoin Vibe Node is an automated
+> downstream fork of Bitcoin Knots. This document is inherited from upstream and
+> describes the **human** contribution and review process, which happens in the
+> upstream [Bitcoin Knots repository](https://github.com/bitcoinknots/bitcoin).
+>
+> * Human-written and human-reviewed pull requests go upstream to
+>   [bitcoinknots/bitcoin](https://github.com/bitcoinknots/bitcoin). The process
+>   described below is that upstream process.
+> * Machine-generated (LLM) and otherwise unreviewed pull requests, and **all
+>   issue reports**, belong in this project's own repository,
+>   [BitcoinVibe/bitcoin](https://github.com/BitcoinVibe/bitcoin).
+> * Security issues are always handled privately; see [SECURITY.md](SECURITY.md).
+
 Contributing to Bitcoin Knots
 =============================
 

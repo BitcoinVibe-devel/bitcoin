@@ -26,7 +26,7 @@ get_directory_property(precious_variables CACHE_VARIABLES)
 #=============================
 # Project / Package metadata
 #=============================
-set(CLIENT_NAME "Bitcoin Knots")
+set(CLIENT_NAME "Bitcoin Vibe Node")
 set(CLIENT_VERSION_MAJOR 29)
 set(CLIENT_VERSION_MINOR 5)
 set(CLIENT_VERSION_BUILD 1)
@@ -65,7 +65,11 @@ if(CLIENT_VERSION_RC GREATER 0)
 endif()
 
 set(COPYRIGHT_HOLDERS "The %s developers")
-set(COPYRIGHT_HOLDERS_FINAL "The ${CLIENT_NAME} developers")
+# Vibe itself has no separate copyright holders: the code remains (c) Bitcoin
+# Core and/or Bitcoin Knots developers. Pin the holder name so it does not follow
+# CLIENT_NAME (which is "Bitcoin Vibe Node").
+set(COPYRIGHT_HOLDERS_NAME "Bitcoin Knots")
+set(COPYRIGHT_HOLDERS_FINAL "The ${COPYRIGHT_HOLDERS_NAME} developers")
 set(CLIENT_BUGREPORT "https://github.com/bitcoinknots/bitcoin/issues")
 
 #=============================

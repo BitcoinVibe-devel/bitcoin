@@ -1,7 +1,7 @@
 
-# 🚀 Bitcoin Knots Docker Image (Headless Node)
+# 🚀 Bitcoin Vibe Node Docker Image (Headless Node)
 
-This Dockerfile builds and runs a **Bitcoin Knots** full node from source.
+This Dockerfile builds and runs a **Bitcoin Vibe Node** full node from source.
 
 ## 🧱 Features
 

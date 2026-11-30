@@ -31,7 +31,7 @@ the reference implementation at 1500 inputs, computing every input's message
 costs 111ms under the legacy rules and 0.5ms under the rules below. BIP143,
 BIP341 and the algorithm below are all free of it.
 
-Bitcoin Knots carries a midstate cache that reduces the cost of several
+Bitcoin Vibe Node carries a midstate cache that reduces the cost of several
 signatures within one input. The serialization differs per input, so it cannot
 help across inputs and does not affect the quadratic term.
 

@@ -1,33 +1,45 @@
-Bitcoin Knots
-=============
+Bitcoin Vibe Node
+=================
 
-https://bitcoinknots.org
+Bitcoin Vibe Node is an automated downstream fork of
+[Bitcoin Knots](https://github.com/bitcoinknots/bitcoin), maintained at
+https://github.com/BitcoinVibe/bitcoin.
 
-For an immediately usable, binary version of the Bitcoin Knots software, see
-the website.
+For an immediately usable, binary version of the Bitcoin Knots software, see the
+[Bitcoin Knots website](https://bitcoinknots.org).
 
-What is Bitcoin Knots?
-----------------------
+What is Bitcoin Vibe Node?
+--------------------------
 
-Bitcoin Knots connects to the Bitcoin peer-to-peer network to download and fully
+Bitcoin Vibe Node connects to the Bitcoin peer-to-peer network to download and fully
 validate blocks and transactions. It also includes a wallet and graphical user
 interface, which can be optionally built.
 
-Further information about Bitcoin Knots is available in the [doc folder](/doc).
+Further information about Bitcoin Vibe Node is available in the [doc folder](/doc).
 
 License
 -------
 
-Bitcoin Knots is released under the terms of the MIT license. See [COPYING](COPYING) for more
+Bitcoin Vibe Node is released under the terms of the MIT license. See [COPYING](COPYING) for more
 information or see https://opensource.org/licenses/MIT.
 
 Development Process
 -------------------
 
-Development generally takes place using pull requests opened on the
-[Bitcoin Knots GitHub](https://github.com/bitcoinknots/bitcoin) for review and consideration.
-When accepted, you are expected to maintain the submitted branch in your own
-repository, and it will be automatically merged into new releases of Knots.
+Bitcoin Vibe Node is a staging area, not a destination: changes are meant to
+eventually make their way into Knots through human review. Vibe is itself
+experimental and unreviewed (it is *not* a conservative project), but it enforces a
+small, explicit set of hard limits. The two repositories serve different purposes:
+
+* **Human-written and human-reviewed pull requests** go upstream to the
+  [Bitcoin Knots GitHub](https://github.com/bitcoinknots/bitcoin) for review and
+  consideration. When accepted, you are expected to maintain the submitted branch
+  in your own repository, and it will be automatically merged into new releases of
+  Knots.
+* **Machine-generated (LLM) and otherwise unreviewed pull requests**, and **all
+  issue reports**, belong in this project's own repository,
+  [BitcoinVibe/bitcoin](https://github.com/BitcoinVibe/bitcoin).
+* **Security issues** are always handled privately; see [SECURITY.md](SECURITY.md).
 
 Most development communication occurs [on the Bitcoin Knots Discord](https://discord.gg/MwrrcAEgP8).
 
