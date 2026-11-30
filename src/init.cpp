@@ -549,6 +549,7 @@ void SetupServerArgs(ArgsManager& argsman, bool can_listen_ipc)
     argsman.AddArg("-pruneduringinit=<n>", "Temporarily adjusts the -prune setting until initial sync completes."
         " Ignored if pruning is disabled."
         " (default: -1 = same value as -prune)", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
+    argsman.AddArg("-refetchblocks=<0|1>", "Set the default for RPCs and wallet rescans that can fetch missing block data from peers. Individual RPCs may override this with their refetch_blocks option. Downloaded blocks are stored and may be pruned again later.", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
     argsman.AddArg("-reindex", "If enabled, wipe chain state and block index, and rebuild them from blk*.dat files on disk. Also wipe and rebuild other optional indexes that are active. If an assumeutxo snapshot was loaded, its chainstate will be wiped as well. The snapshot can then be reloaded via RPC. Setting this to auto automatically reindexes the block database if it is corrupted.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     argsman.AddArg("-reindex-chainstate", "If enabled, wipe chain state, and rebuild it from blk*.dat files on disk. If an assumeutxo snapshot was loaded, its chainstate will be wiped as well. The snapshot can then be reloaded via RPC.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     argsman.AddArg("-setnocow=<mode>", "Set the NOCOW (no copy-on-write) attribute on selected new empty files, so the filesystem updates their data in place instead of writing changes to newly allocated space. This can reduce fragmentation and disk I/O. 0 disables automatic setting, 1 forces the default set, 'blocks' forces block and undo files, and 'all' forces all supported file types (currently block and undo files). Forced settings are attempted on any supported filesystem. 'auto' sets NOCOW for block and undo files on Btrfs without removing an existing compression attribute. On Btrfs, NOCOW disables file-data checksums and, currently, compression; forcing removes an existing compression attribute only if needed to set NOCOW. Snapshots and shared file copies can still require copy-on-write. Setting this to 0 does not clear existing or inherited NOCOW attributes. (default: auto)", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
@@ -2164,26 +2165,9 @@ bool AppInitMain(NodeContext& node, interfaces::BlockAndHeaderTipInfo* tip_info)
     // Init indexes
     for (auto index : node.indexes) if (!index->Init()) return false;
 
-    // ********************************************************* Step 9: load wallet
-    for (const auto& client : node.chain_clients) {
-        if (!client->load()) {
-            return false;
-        }
-    }
-
     // ********************************************************* Step 10: data directory maintenance
 
-    // if pruning, perform the initial blockstore prune
-    // after any wallet rescanning has taken place.
-    if (chainman.m_blockman.IsPruneMode()) {
-        if (chainman.m_blockman.m_blockfiles_indexed) {
-            LOCK(cs_main);
-            for (Chainstate* chainstate : chainman.GetAll()) {
-                uiInterface.InitMessage(_("Pruning blockstore…"));
-                chainstate->PruneAndFlush();
-            }
-        }
-    } else {
+    if (!chainman.m_blockman.IsPruneMode()) {
         // Prior to setting NODE_NETWORK, check if we can provide historical blocks.
         if (!WITH_LOCK(chainman.GetMutex(), return chainman.BackgroundSyncInProgress())) {
             LogInfo("Setting NODE_NETWORK in non-prune mode");
@@ -2520,6 +2504,26 @@ bool AppInitMain(NodeContext& node, interfaces::BlockAndHeaderTipInfo* tip_info)
 
     if (!node.connman->Start(scheduler, connOptions)) {
         return false;
+    }
+
+    // Load wallets after starting networking, since they may need to fetch
+    // historical blocks from peers.
+    for (const auto& client : node.chain_clients) {
+        if (!client->load()) {
+            return false;
+        }
+    }
+
+    // if pruning, perform the initial blockstore prune
+    // after any wallet rescanning has taken place.
+    if (chainman.m_blockman.IsPruneMode()) {
+        if (chainman.m_blockman.m_blockfiles_indexed) {
+            LOCK(cs_main);
+            for (Chainstate* chainstate : chainman.GetAll()) {
+                uiInterface.InitMessage(_("Pruning blockstore…"));
+                chainstate->PruneAndFlush();
+            }
+        }
     }
 
     // ********************************************************* Step 13: finished

@@ -84,6 +84,8 @@ EXTENDED_SCRIPTS = [
     # These tests are not run by default.
     # Longest test should go first, to favor running tests in parallel
     'feature_pruning.py',
+    'p2p_block_refetch.py',
+    'wallet_block_refetch.py --descriptors',
     'feature_dbcrash.py',
     'feature_index_prune.py',
     'feature_utxo_abort_on_error.py',
@@ -151,6 +153,7 @@ BASE_SCRIPTS = [
     'wallet_groups.py --legacy-wallet',
     'wallet_groups.py --descriptors',
     'p2p_blockfilters.py',
+    'wallet_chain_reprocess.py',
     'feature_assumevalid.py',
     'wallet_taproot.py --descriptors',
     'feature_bip68_sequence.py',

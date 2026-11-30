@@ -26,6 +26,8 @@
 #include <hash.h>
 #include <index/blockfilterindex.h>
 #include <index/coinstatsindex.h>
+#include <interfaces/chain.h>
+#include <interfaces/handler.h>
 #include <interfaces/mining.h>
 #include <kernel/coinstats.h>
 #include <key_io.h>
@@ -39,6 +41,7 @@
 #include <node/warnings.h>
 #include <primitives/transaction.h>
 #include <policy/settings.h>
+#include <rpc/mining.h>
 #include <rpc/server.h>
 #include <rpc/server_util.h>
 #include <rpc/util.h>
@@ -51,6 +54,7 @@
 #include <txmempool.h>
 #include <undo.h>
 #include <univalue.h>
+#include <util/any.h>
 #include <util/check.h>
 #include <util/fs.h>
 #include <util/strencodings.h>
@@ -386,8 +390,7 @@ static RPCHelpMan waitfornewblock()
 
     // If the user provided an invalid current_tip then this call immediately
     // returns the current tip.
-    std::optional<BlockRef> new_block = timeout ? miner.waitTipChanged(tip_hash, std::chrono::milliseconds(timeout)) :
-                                              miner.waitTipChanged(tip_hash);
+    std::optional<BlockRef> new_block{WaitForTipChange(miner, tip_hash, timeout ? MillisecondsDouble{std::chrono::milliseconds{timeout}} : MillisecondsDouble::max(), request.client_disconnected)};
 
     // Return current block upon shutdown
     if (new_block) block = *new_block;
@@ -441,9 +444,9 @@ static RPCHelpMan waitforblock()
             auto now{std::chrono::steady_clock::now()};
             if (now >= deadline) break;
             const MillisecondsDouble remaining{deadline - now};
-            new_block = miner.waitTipChanged(block.hash, remaining);
+            new_block = WaitForTipChange(miner, block.hash, remaining, request.client_disconnected);
         } else {
-            new_block = miner.waitTipChanged(block.hash);
+            new_block = WaitForTipChange(miner, block.hash, MillisecondsDouble::max(), request.client_disconnected);
         }
         // Return current block upon shutdown
         if (!new_block) break;
@@ -501,9 +504,9 @@ static RPCHelpMan waitforblockheight()
             auto now{std::chrono::steady_clock::now()};
             if (now >= deadline) break;
             const MillisecondsDouble remaining{deadline - now};
-            new_block = miner.waitTipChanged(block.hash, remaining);
+            new_block = WaitForTipChange(miner, block.hash, remaining, request.client_disconnected);
         } else {
-            new_block = miner.waitTipChanged(block.hash);
+            new_block = WaitForTipChange(miner, block.hash, MillisecondsDouble::max(), request.client_disconnected);
         }
         // Return current block on shutdown
         if (!new_block) break;
@@ -893,6 +896,39 @@ static RPCHelpMan getblockheader()
     };
 }
 
+bool MaybeRefetchBlockData(const std::any& context, const CBlockIndex& blockindex, const interfaces::BlockRefetchOptions& options, std::unique_ptr<interfaces::Handler>& prune_lock)
+{
+    NodeContext* node{util::AnyPtr<NodeContext>(context)};
+    if (!options.enabled || !node || !node->peerman) {
+        return WITH_LOCK(::cs_main, return (blockindex.nStatus & BLOCK_HAVE_DATA) != 0);
+    }
+    return node->peerman->EnsureBlockData(blockindex, options, prune_lock);
+}
+
+bool MaybeRefetchBlockData(const std::any& context, const uint256& hash, const interfaces::BlockRefetchOptions& options, std::unique_ptr<interfaces::Handler>& prune_lock)
+{
+    NodeContext* node{util::AnyPtr<NodeContext>(context)};
+    if (!node || !node->chainman) return false;
+    const CBlockIndex* blockindex{WITH_LOCK(::cs_main, return node->chainman->m_blockman.LookupBlockIndex(hash))};
+    if (!blockindex) {
+        if (!options.enabled || !node->peerman) return false;
+        return node->peerman->EnsureBlockData(hash, options, prune_lock);
+    }
+    return MaybeRefetchBlockData(context, *blockindex, options, prune_lock);
+}
+
+template <typename Fetch>
+static bool RefetchWithBudget(interfaces::BlockRefetchOptions& options, Fetch&& fetch)
+{
+    const auto start{SteadyClock::now()};
+    const bool fetched{fetch(options)};
+    if (options.timeout) {
+        const auto elapsed{SteadyClock::now() - start};
+        *options.timeout = elapsed >= *options.timeout ? SteadyClock::duration::zero() : *options.timeout - elapsed;
+    }
+    return fetched;
+}
+
 void CheckBlockDataAvailability(BlockManager& blockman, const CBlockIndex& blockindex, bool check_for_undo)
 {
     AssertLockHeld(cs_main);
@@ -1002,6 +1038,11 @@ static RPCHelpMan getblock()
                     {"blockhash", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "The block hash"},
                     {"verbosity|verbose", RPCArg::Type::NUM, RPCArg::Default{1}, "0 for hex-encoded data, 1 for a JSON object, 2 for JSON object with transaction data, and 3 for JSON object with transaction data including prevout information for inputs",
                      RPCArgOptions{.skip_type_check = true}},
+                    {"options", RPCArg::Type::OBJ_NAMED_PARAMS, RPCArg::Optional::OMITTED, "",
+                        {
+                            {"refetch_blocks", RPCArg::Type::BOOL, RPCArg::Optional::OMITTED, "Whether to fetch missing block data from peers (default: enabled)"},
+                            {"refetch_timeout", RPCArg::Type::NUM, RPCArg::Optional::OMITTED, "Maximum time in milliseconds to wait for block data. 0 or omitted means no timeout."},
+                        }},
                 },
                 {
                     RPCResult{"for verbosity = 0",
@@ -1077,6 +1118,10 @@ static RPCHelpMan getblock()
     uint256 hash(ParseHashV(request.params[0], "blockhash"));
 
     int verbosity{ParseVerbosity(request.params[1], /*default_verbosity=*/1, /*allow_bool=*/true)};
+
+    const auto refetch_options{GetBlockRefetchOptions(request.context, request.params[2], /*method_default=*/true, request.client_disconnected)};
+    std::unique_ptr<interfaces::Handler> prune_lock;
+    MaybeRefetchBlockData(request.context, hash, refetch_options, prune_lock);
 
     const CBlockIndex* pblockindex;
     const CBlockIndex* tip;
@@ -2497,7 +2542,7 @@ static RPCHelpMan getblockstats()
 {
     return RPCHelpMan{"getblockstats",
                 "\nCompute per block statistics for a given window. All amounts are in satoshis.\n"
-                "It won't work for some heights with pruning.\n",
+                "It won't work for some heights with pruning. Block refetching is disabled by default for this RPC.\n",
                 {
                     {"hash_or_height", RPCArg::Type::NUM, RPCArg::Optional::NO, "The block hash or height of the target block",
                      RPCArgOptions{
@@ -2510,6 +2555,11 @@ static RPCHelpMan getblockstats()
                             {"time", RPCArg::Type::STR, RPCArg::Optional::OMITTED, "Selected statistic"},
                         },
                         RPCArgOptions{.oneline_description="stats"}},
+                    {"options", RPCArg::Type::OBJ_NAMED_PARAMS, RPCArg::Optional::OMITTED, "",
+                        {
+                            {"refetch_blocks", RPCArg::Type::BOOL, RPCArg::Optional::OMITTED, "Whether to fetch missing block data from peers (default: disabled)"},
+                            {"refetch_timeout", RPCArg::Type::NUM, RPCArg::Optional::OMITTED, "Maximum time in milliseconds to wait for block data. 0 or omitted means no timeout."},
+                        }},
                 },
                 RPCResult{
             RPCResult::Type::OBJ, "", "",
@@ -2562,6 +2612,14 @@ static RPCHelpMan getblockstats()
         [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
 {
     ChainstateManager& chainman = EnsureAnyChainman(request.context);
+    auto refetch_options{GetBlockRefetchOptions(request.context, request.params[2], /*method_default=*/false, request.client_disconnected)};
+    std::unique_ptr<interfaces::Handler> prune_lock;
+    if (request.params[0].isStr()) {
+        const uint256 hash{ParseHashV(request.params[0], "hash_or_height")};
+        if (!WITH_LOCK(cs_main, return chainman.m_blockman.LookupBlockIndex(hash) != nullptr)) {
+            RefetchWithBudget(refetch_options, [&](const auto& options) { return MaybeRefetchBlockData(request.context, hash, options, prune_lock); });
+        }
+    }
     const CBlockIndex& pindex{*CHECK_NONFATAL(ParseHashOrHeight(request.params[0], chainman))};
 
     std::set<std::string> stats;
@@ -2572,9 +2630,6 @@ static RPCHelpMan getblockstats()
             stats.insert(stat);
         }
     }
-
-    const CBlock& block = GetBlockChecked(chainman.m_blockman, pindex);
-    const CBlockUndo& blockUndo = GetUndoChecked(chainman.m_blockman, pindex);
 
     const bool do_all = stats.size() == 0; // Calculate everything if nothing selected (default)
     const bool do_mediantxsize = do_all || stats.count("mediantxsize") != 0;
@@ -2587,6 +2642,13 @@ static RPCHelpMan getblockstats()
         SetHasKeys(stats, "total_size", "avgtxsize", "mintxsize", "maxtxsize", "swtotal_size");
     const bool do_calculate_weight = do_all || SetHasKeys(stats, "total_weight", "avgfeerate", "swtotal_weight", "avgfeerate", "feerate_percentiles", "minfeerate", "maxfeerate");
     const bool do_calculate_sw = do_all || SetHasKeys(stats, "swtxs", "swtotal_size", "swtotal_weight");
+
+    // Undo data cannot be re-fetched, so only fetch the block if it will be usable.
+    if (!loop_inputs || WITH_LOCK(cs_main, return (pindex.nStatus & BLOCK_HAVE_UNDO) != 0)) {
+        RefetchWithBudget(refetch_options, [&](const auto& options) { return MaybeRefetchBlockData(request.context, pindex, options, prune_lock); });
+    }
+    const CBlock block{GetBlockChecked(chainman.m_blockman, pindex)};
+    const CBlockUndo blockUndo{loop_inputs ? GetUndoChecked(chainman.m_blockman, pindex) : CBlockUndo{}};
 
     CAmount maxfee = 0;
     CAmount maxfeerate = 0;
@@ -3368,6 +3430,14 @@ static RPCHelpMan getdescriptoractivity()
         }
     }
 
+    // Block filters omit unspendable and empty scripts, so they can only rule out blocks when watching for neither.
+    GCSFilter::ElementSet filter_scripts;
+    bool use_filters{true};
+    for (const auto& script : scripts_to_watch) {
+        if (script.empty() || script.IsUnspendable()) use_filters = false;
+        filter_scripts.emplace(script.begin(), script.end());
+    }
+
     const auto AddSpend = [&](
             const CScript& spk,
             const CAmount val,
@@ -3421,6 +3491,12 @@ static RPCHelpMan getdescriptoractivity()
     }
 
     for (const CBlockIndex* blockindex : blockindexes_sorted) {
+        if (use_filters) {
+            if (const auto* index{GetBlockFilterIndex(BlockFilterType::BASIC)}) {
+                BlockFilter filter;
+                if (index->LookupFilter(blockindex, filter) && !filter.GetFilter().MatchAny(filter_scripts)) continue;
+            }
+        }
         const CBlock block{GetBlockChecked(chainman.m_blockman, *blockindex)};
         const CBlockUndo block_undo{GetUndoChecked(*blockman, *blockindex)};
 

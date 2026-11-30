@@ -77,6 +77,8 @@
 #include <condition_variable>
 #include <exception>
 #include <optional>
+#include <ranges>
+#include <set>
 #include <stdexcept>
 #include <thread>
 #include <tuple>
@@ -168,6 +170,7 @@ bool AddWallet(WalletContext& context, const std::shared_ptr<CWallet>& wallet)
 bool RemoveWallet(WalletContext& context, const std::shared_ptr<CWallet>& wallet, std::optional<bool> load_on_start, std::vector<bilingual_str>& warnings)
 {
     assert(wallet);
+    wallet->SetUnloading();
 
     interfaces::Chain& chain = wallet->chain();
     std::string name = wallet->GetName();
@@ -279,7 +282,7 @@ void WaitForDeleteWallet(std::shared_ptr<CWallet>&& wallet)
 }
 
 namespace {
-std::shared_ptr<CWallet> LoadWalletInternal(WalletContext& context, const std::string& name, std::optional<bool> load_on_start, const DatabaseOptions& options, DatabaseStatus& status, bilingual_str& error, std::vector<bilingual_str>& warnings)
+std::shared_ptr<CWallet> LoadWalletInternal(WalletContext& context, const std::string& name, std::optional<bool> load_on_start, const DatabaseOptions& options, DatabaseStatus& status, bilingual_str& error, std::vector<bilingual_str>& warnings, const interfaces::BlockRefetchOptions* refetch_options)
 {
     try {
         std::unique_ptr<WalletDatabase> database = MakeWalletDatabase(name, options, status, error);
@@ -289,7 +292,7 @@ std::shared_ptr<CWallet> LoadWalletInternal(WalletContext& context, const std::s
         }
 
         context.chain->initMessage(_("Loading wallet…"));
-        std::shared_ptr<CWallet> wallet = CWallet::Create(context, name, std::move(database), options.create_flags, error, warnings);
+        std::shared_ptr<CWallet> wallet = CWallet::Create(context, name, std::move(database), options.create_flags, error, warnings, refetch_options);
         if (!wallet) {
             error = Untranslated("Wallet loading failed.") + Untranslated(" ") + error;
             status = DatabaseStatus::FAILED_LOAD;
@@ -370,7 +373,7 @@ private:
 };
 } // namespace
 
-std::shared_ptr<CWallet> LoadWallet(WalletContext& context, const std::string& name, std::optional<bool> load_on_start, const DatabaseOptions& options, DatabaseStatus& status, bilingual_str& error, std::vector<bilingual_str>& warnings)
+std::shared_ptr<CWallet> LoadWallet(WalletContext& context, const std::string& name, std::optional<bool> load_on_start, const DatabaseOptions& options, DatabaseStatus& status, bilingual_str& error, std::vector<bilingual_str>& warnings, const interfaces::BlockRefetchOptions* refetch_options)
 {
     auto result = WITH_LOCK(g_loading_wallet_mutex, return g_loading_wallet_set.insert(name));
     if (!result.second) {
@@ -378,7 +381,7 @@ std::shared_ptr<CWallet> LoadWallet(WalletContext& context, const std::string& n
         status = DatabaseStatus::FAILED_LOAD;
         return nullptr;
     }
-    auto wallet = LoadWalletInternal(context, name, load_on_start, options, status, error, warnings);
+    auto wallet = LoadWalletInternal(context, name, load_on_start, options, status, error, warnings, refetch_options);
     WITH_LOCK(g_loading_wallet_mutex, g_loading_wallet_set.erase(result.first));
     return wallet;
 }
@@ -490,7 +493,7 @@ std::shared_ptr<CWallet> CreateWallet(WalletContext& context, const std::string&
 
 // Re-creates wallet from the backup file by renaming and moving it into the wallet's directory.
 // If 'load_after_restore=true', the wallet object will be fully initialized and appended to the context.
-std::shared_ptr<CWallet> RestoreWallet(WalletContext& context, const fs::path& backup_file, const std::string& wallet_name, std::optional<bool> load_on_start, DatabaseStatus& status, bilingual_str& error, std::vector<bilingual_str>& warnings, bool load_after_restore)
+std::shared_ptr<CWallet> RestoreWallet(WalletContext& context, const fs::path& backup_file, const std::string& wallet_name, std::optional<bool> load_on_start, DatabaseStatus& status, bilingual_str& error, std::vector<bilingual_str>& warnings, bool load_after_restore, const interfaces::BlockRefetchOptions* refetch_options)
 {
     DatabaseOptions options;
     ReadDatabaseArgs(*context.args, options);
@@ -539,7 +542,7 @@ std::shared_ptr<CWallet> RestoreWallet(WalletContext& context, const fs::path& b
         wallet_file_copied = true;
 
         if (load_after_restore) {
-            wallet = LoadWallet(context, wallet_name, load_on_start, options, status, error, warnings);
+            wallet = LoadWallet(context, wallet_name, load_on_start, options, status, error, warnings, refetch_options);
         }
     } catch (const std::exception& e) {
         assert(!wallet);
@@ -1352,11 +1355,6 @@ bool CWallet::LoadToWallet(const uint256& hash, const UpdateWalletTxFn& fill_wtx
     if (!fill_wtx(wtx, ins.second)) {
         return false;
     }
-    // If wallet doesn't have a chain (e.g when using bitcoin-wallet tool),
-    // don't bother to update txn.
-    if (HaveChain()) {
-      wtx.updateState(chain());
-    }
     if (/* insertion took place */ ins.second) {
         wtx.m_it_wtxOrdered = wtxOrdered.insert(std::make_pair(wtx.nOrderPos, &wtx));
     }
@@ -2019,9 +2017,10 @@ void CWallet::MaybeUpdateBirthTime(int64_t time)
  * creation time.
  *
  * @return Earliest timestamp that could be successfully scanned from. Timestamp
- * returned will be higher than startTime if relevant blocks could not be read.
+ * returned will be higher than startTime if relevant blocks could not be read,
+ * or unset if the scan was interrupted.
  */
-int64_t CWallet::RescanFromTime(int64_t startTime, const WalletRescanReserver& reserver, bool update)
+std::optional<int64_t> CWallet::RescanFromTime(int64_t startTime, const WalletRescanReserver& reserver, bool update, const interfaces::BlockRefetchOptions* refetch_options)
 {
     // Find starting block. May be null if nCreateTime is greater than the
     // highest blockchain timestamp, in which case there is nothing that needs
@@ -2032,8 +2031,8 @@ int64_t CWallet::RescanFromTime(int64_t startTime, const WalletRescanReserver& r
     WalletLogPrintf("%s: Rescanning last %i blocks\n", __func__, start ? WITH_LOCK(cs_wallet, return GetLastBlockHeight()) - start_height + 1 : 0);
 
     if (start) {
-        // TODO: this should take into account failure by ScanResult::USER_ABORT
-        ScanResult result = ScanForWalletTransactions(start_block, start_height, /*max_height=*/{}, reserver, /*fUpdate=*/update, /*save_progress=*/false);
+        ScanResult result = ScanForWalletTransactions(start_block, start_height, /*max_height=*/{}, reserver, /*fUpdate=*/update, /*save_progress=*/false, refetch_options);
+        if (result.status == ScanResult::USER_ABORT) return std::nullopt;
         if (result.status == ScanResult::FAILURE) {
             int64_t time_max;
             CHECK_NONFATAL(chain().findBlock(result.last_failed_block, FoundBlock().maxTime(time_max)));
@@ -2054,6 +2053,8 @@ int64_t CWallet::RescanFromTime(int64_t startTime, const WalletRescanReserver& r
  * @param[in] start_height Height of start_block
  * @param[in] max_height  Optional max scanning height. If unset there is
  *                        no maximum and scanning can continue to the tip
+ * @param[in] refetch_options_arg Optional settings for fetching missing blocks
+ *                        from peers. If unset, missing blocks are not fetched.
  *
  * @return ScanResult returning scan information and indicating success or
  *         failure. Return status will be set to SUCCESS if scan was
@@ -2065,9 +2066,10 @@ int64_t CWallet::RescanFromTime(int64_t startTime, const WalletRescanReserver& r
  * the main chain after to the addition of any new keys you want to detect
  * transactions for.
  */
-CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_block, int start_height, std::optional<int> max_height, const WalletRescanReserver& reserver, bool fUpdate, const bool save_progress)
+CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_block, int start_height, std::optional<int> max_height, const WalletRescanReserver& reserver, bool fUpdate, const bool save_progress, const interfaces::BlockRefetchOptions* refetch_options_arg)
 {
     constexpr auto INTERVAL_TIME{60s};
+    constexpr int REFETCH_LOOKAHEAD{16};
     auto current_time{reserver.now()};
     auto start_time{reserver.now()};
 
@@ -2075,6 +2077,11 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
 
     uint256 block_hash = start_block;
     ScanResult result;
+    interfaces::BlockRefetchOptions refetch_options;
+    refetch_options.enabled = false;
+    if (refetch_options_arg) refetch_options = *refetch_options_arg;
+    auto remaining_fetch_timeout{refetch_options.timeout};
+    std::unique_ptr<interfaces::Handler> batch_prune_lock;
 
     std::unique_ptr<FastWalletRescanFilter> fast_rescan_filter;
     if (!IsLegacy() && chain().hasBlockFilterIndex(BlockFilterType::BASIC)) fast_rescan_filter = std::make_unique<FastWalletRescanFilter>(*this);
@@ -2091,7 +2098,54 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
     double progress_end = chain().guessVerificationProgress(end_hash);
     double progress_current = progress_begin;
     int block_height = start_height;
-    while (!fAbortRescan && !chain().shutdownRequested()) {
+    int prefetched_height{start_height - 1};
+    std::set<uint256> prefetched_blocks;
+    const auto stop_fetch{[&] {
+        return fAbortRescan.load() || m_unloading.load() || chain().shutdownRequested() ||
+               (refetch_options.interrupt && refetch_options.interrupt());
+    }};
+    // The timeout applies to the whole rescan rather than to each block.
+    const auto fetch_blocks{[&](const std::vector<uint256>& hashes, std::unique_ptr<interfaces::Handler>& prune_lock) {
+        auto options{refetch_options};
+        options.timeout = remaining_fetch_timeout;
+        options.interrupt = stop_fetch;
+        const auto start{SteadyClock::now()};
+        const bool fetched{chain().fetchBlocks(hashes, options, prune_lock)};
+        if (remaining_fetch_timeout) {
+            const auto elapsed{SteadyClock::now() - start};
+            *remaining_fetch_timeout = elapsed >= *remaining_fetch_timeout ? SteadyClock::duration::zero() : *remaining_fetch_timeout - elapsed;
+        }
+        return fetched;
+    }};
+    while (!stop_fetch()) {
+        if (refetch_options.enabled && block_height > prefetched_height) {
+            prefetched_blocks.clear();
+            std::vector<uint256> hashes;
+            uint256 hash{block_hash};
+            const int last_height{std::min(max_height.value_or(WITH_LOCK(cs_wallet, return GetLastBlockHeight())), block_height + REFETCH_LOOKAHEAD - 1)};
+            if (fast_rescan_filter) fast_rescan_filter->UpdateIfNeeded();
+            for (int height{block_height}; height <= last_height; ++height) {
+                const auto matches{fast_rescan_filter ? fast_rescan_filter->MatchesBlock(hash) : std::optional<bool>{}};
+                if (!matches || *matches) {
+                    hashes.push_back(hash);
+                    prefetched_blocks.insert(hash);
+                }
+                prefetched_height = height;
+                bool next{false};
+                uint256 next_hash;
+                chain().findBlock(hash, FoundBlock().nextBlock(FoundBlock().inActiveChain(next).hash(next_hash)));
+                if (!next) break;
+                hash = next_hash;
+            }
+            if (!fetch_blocks(hashes, batch_prune_lock)) {
+                WalletLogPrintf("Could not fetch all blocks in rescan batch ending at height %d\n", prefetched_height);
+                if (!stop_fetch()) {
+                    result.last_failed_block = block_hash;
+                    result.status = ScanResult::FAILURE;
+                }
+                break;
+            }
+        }
         if (progress_end - progress_begin > 0.0) {
             m_scanning_progress = (progress_current - progress_begin) / (progress_end - progress_begin);
         } else { // avoid divide-by-zero for single block scan range (i.e. start and stop hashes are equal)
@@ -2132,6 +2186,20 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
         chain().findBlock(block_hash, FoundBlock().inActiveChain(block_still_active).nextBlock(FoundBlock().inActiveChain(next_block).hash(next_block_hash)));
 
         if (fetch_block) {
+            std::unique_ptr<interfaces::Handler> prune_lock;
+            if (refetch_options.enabled && !prefetched_blocks.contains(block_hash)) {
+                // Earlier blocks can extend a descriptor's range, invalidating lookahead filter misses.
+                if (!fetch_blocks({block_hash}, prune_lock)) {
+                    WalletLogPrintf("Could not fetch rescan block %s\n", block_hash.ToString());
+                    if (!stop_fetch()) {
+                        result.last_failed_block = block_hash;
+                        result.status = ScanResult::FAILURE;
+                    }
+                    break;
+                }
+                // Fetching can take a while, so the block may no longer be active.
+                chain().findBlock(block_hash, FoundBlock().inActiveChain(block_still_active));
+            }
             // Read block data
             CBlock block;
             chain().findBlock(block_hash, FoundBlock().data(block));
@@ -2209,6 +2277,9 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
         result.status = ScanResult::USER_ABORT;
     } else if (block_height && chain().shutdownRequested()) {
         WalletLogPrintf("Rescan interrupted by shutdown request at block %d. Progress=%f\n", block_height, progress_current);
+        result.status = ScanResult::USER_ABORT;
+    } else if (m_unloading || (refetch_options.interrupt && refetch_options.interrupt())) {
+        WalletLogPrintf("Rescan interrupted because the wallet is unloading or the client disconnected at block %d. Progress=%f\n", block_height, progress_current);
         result.status = ScanResult::USER_ABORT;
     } else {
         WalletLogPrintf("Rescan completed in %15dms\n", Ticks<std::chrono::milliseconds>(reserver.now() - start_time));
@@ -3224,7 +3295,7 @@ std::unique_ptr<WalletDatabase> MakeWalletDatabase(const std::string& name, cons
     return MakeDatabase(*wallet_path, options, status, error_string);
 }
 
-std::shared_ptr<CWallet> CWallet::Create(WalletContext& context, const std::string& name, std::unique_ptr<WalletDatabase> database, uint64_t wallet_creation_flags, bilingual_str& error, std::vector<bilingual_str>& warnings)
+std::shared_ptr<CWallet> CWallet::Create(WalletContext& context, const std::string& name, std::unique_ptr<WalletDatabase> database, uint64_t wallet_creation_flags, bilingual_str& error, std::vector<bilingual_str>& warnings, const interfaces::BlockRefetchOptions* refetch_options)
 {
     interfaces::Chain* chain = context.chain;
     ArgsManager& args = *Assert(context.args);
@@ -3476,7 +3547,9 @@ std::shared_ptr<CWallet> CWallet::Create(WalletContext& context, const std::stri
     }
     if (time_first_key) walletInstance->MaybeUpdateBirthTime(*time_first_key);
 
-    if (chain && !AttachChain(walletInstance, *chain, rescan_required, error, warnings)) {
+    interfaces::BlockRefetchOptions default_refetch_options;
+    default_refetch_options.enabled = chain && chain->blockDataRefetchable(/*default_value=*/true);
+    if (chain && !AttachChain(walletInstance, *chain, rescan_required, error, warnings, refetch_options ? *refetch_options : default_refetch_options)) {
         walletInstance->DisconnectChainNotifications();
         return nullptr;
     }
@@ -3492,9 +3565,9 @@ std::shared_ptr<CWallet> CWallet::Create(WalletContext& context, const std::stri
     return walletInstance;
 }
 
-bool CWallet::AttachChain(const std::shared_ptr<CWallet>& walletInstance, interfaces::Chain& chain, const bool rescan_required, bilingual_str& error, std::vector<bilingual_str>& warnings)
+bool CWallet::AttachChain(const std::shared_ptr<CWallet>& walletInstance, interfaces::Chain& chain, const bool rescan_required, bilingual_str& error, std::vector<bilingual_str>& warnings, const interfaces::BlockRefetchOptions& refetch_options)
 {
-    LOCK(walletInstance->cs_wallet);
+    WAIT_LOCK(walletInstance->cs_wallet, lock);
     // allow setting the chain if it hasn't been set already but prevent changing it
     assert(!walletInstance->m_chain || walletInstance->m_chain == &chain);
     walletInstance->m_chain = &chain;
@@ -3515,10 +3588,8 @@ bool CWallet::AttachChain(const std::shared_ptr<CWallet>& walletInstance, interf
 
     // Register wallet with validationinterface. It's done before rescan to avoid
     // missing block connections during the rescan.
-    // Because of the wallet lock being held, block connection notifications are going to
-    // be pending on the validation-side until lock release. Blocks that are connected while the
-    // rescan is ongoing will not be processed in the rescan but with the block connected notifications,
-    // so the wallet will only be completeley synced after the notifications delivery.
+    // The wallet lock is released during the rescan, so blocks connected meanwhile are
+    // processed by the notifications rather than the rescan.
     walletInstance->m_chain_notifications_handler = walletInstance->chain().handleNotifications(walletInstance);
 
     // If rescan_required = true, rescan_height remains equal to 0
@@ -3541,6 +3612,18 @@ bool CWallet::AttachChain(const std::shared_ptr<CWallet>& walletInstance, interf
         walletInstance->SetLastBlockProcessedInMem(-1, uint256());
     }
 
+    // Update the state of every transaction now that we are connected to the chain
+    // Do this in reverse order to ensure that any abandoning will work recursively
+    for (auto& [_, wtx] : std::ranges::reverse_view(walletInstance->wtxOrdered)) {
+        wtx->updateState(chain);
+        // After updating the state of the tx, abandon if it is a coinbase that is no longer in the active chain.
+        // This could happen during an external wallet load, or if the user replaced the chain data.
+        if (wtx->IsCoinBase() && wtx->isInactive()) {
+            walletInstance->AbandonTransaction(*wtx);
+        }
+    }
+
+
     if (tip_height && *tip_height != rescan_height)
     {
         // No need to read and scan block if block was created before
@@ -3560,7 +3643,9 @@ bool CWallet::AttachChain(const std::shared_ptr<CWallet>& walletInstance, interf
         // Technically we could execute the code below in any case, but performing the
         // `while` loop below can make startup very slow, so only check blocks on disk
         // if necessary.
-        if (chain.havePruned() || chain.hasAssumedValidChain()) {
+        // A block filter index lets the rescan skip pruned blocks irrelevant to the wallet.
+        const bool filter_skips_pruned{!walletInstance->IsLegacy() && chain.hasBlockFilterIndex(BlockFilterType::BASIC)};
+        if (!refetch_options.enabled && ((chain.havePruned() && !filter_skips_pruned) || chain.hasAssumedValidChain())) {
             int block_height = *tip_height;
             while (block_height > 0 && chain.haveBlockOnDisk(block_height - 1) && rescan_height != block_height) {
                 --block_height;
@@ -3597,7 +3682,12 @@ bool CWallet::AttachChain(const std::shared_ptr<CWallet>& walletInstance, interf
                 error = _("Failed to acquire rescan reserver during wallet initialization");
                 return false;
             }
-            ScanResult scan_res = walletInstance->ScanForWalletTransactions(chain.getBlockHash(rescan_height), rescan_height, /*max_height=*/{}, reserver, /*fUpdate=*/true, /*save_progress=*/true);
+            ScanResult scan_res;
+            {
+                // Waiting for blocks from peers must not stall block connection on wallet notifications.
+                REVERSE_LOCK(lock);
+                scan_res = walletInstance->ScanForWalletTransactions(chain.getBlockHash(rescan_height), rescan_height, /*max_height=*/tip_height, reserver, /*fUpdate=*/true, /*save_progress=*/true, &refetch_options);
+            }
             if (ScanResult::SUCCESS != scan_res.status) {
                 error = _("Failed to rescan the wallet during initialization");
                 return false;
@@ -3605,7 +3695,14 @@ bool CWallet::AttachChain(const std::shared_ptr<CWallet>& walletInstance, interf
             // Set and update the best block record
             // Set last block scanned as the last block processed as it may be different in case of a reorg.
             // Also save the best block locator because rescanning only updates it intermittently.
-            walletInstance->SetLastBlockProcessed(*scan_res.last_scanned_height, scan_res.last_scanned_block);
+            // Notifications may have already processed blocks after the scan.
+            if (walletInstance->GetLastBlockHeight() <= *scan_res.last_scanned_height) {
+                walletInstance->SetLastBlockProcessed(*scan_res.last_scanned_height, scan_res.last_scanned_block);
+            } else {
+                walletInstance->WriteBestBlock();
+            }
+            // A bounded scan does not include the mempool.
+            walletInstance->chain().requestMempoolTransactions(*walletInstance);
         }
     }
 

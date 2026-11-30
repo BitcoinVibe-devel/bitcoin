@@ -342,7 +342,8 @@ bool BlockManager::DoPruneLocksForbidPruning(const CBlockFileInfo& block_file_in
         const uint64_t lock_height{(prune_lock.second.height_first <= PRUNE_LOCK_BUFFER + 1) ? 1 : (prune_lock.second.height_first - PRUNE_LOCK_BUFFER - 1)};
         const uint64_t lock_height_last{SaturatingAdd(prune_lock.second.height_last, (uint64_t)PRUNE_LOCK_BUFFER)};
         if (block_file_info.nHeightFirst > lock_height_last) continue;
-        if (block_file_info.nHeightLast <= lock_height) continue;
+        // The saturated buffer must not exclude blocks in the locked range.
+        if (block_file_info.nHeightLast <= lock_height && block_file_info.nHeightLast < prune_lock.second.height_first) continue;
         // TODO: Check each block within the file against the prune_lock range
 
         LogDebug(BCLog::PRUNE, "%s limited pruning to height %d\n", prune_lock.first, lock_height);
@@ -504,7 +505,11 @@ bool BlockManager::UpdatePruneLock(const std::string& name, const PruneLockInfo&
 bool BlockManager::DeletePruneLock(const std::string& name)
 {
     AssertLockHeld(::cs_main);
+    const auto it{m_prune_locks.find(name)};
+    const bool temporary{it != m_prune_locks.end() && it->second.temporary};
     m_prune_locks.erase(name);
+
+    if (temporary) return true;
 
     // Since there is no reasonable expectation for any follow-up to this prune lock, actually ensure it gets committed to disk immediately
     if (!m_block_tree_db->DeletePruneLock(name)) {

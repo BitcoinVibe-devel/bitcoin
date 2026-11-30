@@ -12,6 +12,8 @@
 #include <consensus/validation.h>
 #include <core_io.h>
 #include <index/txindex.h>
+#include <interfaces/chain.h>
+#include <interfaces/handler.h>
 #include <key_io.h>
 #include <node/blockstorage.h>
 #include <node/coin.h>
@@ -302,6 +304,11 @@ static RPCHelpMan getrawtransaction()
                     {"verbosity|verbose", RPCArg::Type::NUM, RPCArg::Default{0}, "0 for hex-encoded data, 1 for a JSON object, and 2 for JSON object with fee and prevout",
                      RPCArgOptions{.skip_type_check = true}},
                     {"blockhash", RPCArg::Type::STR_HEX, RPCArg::Optional::OMITTED, "The block in which to look for the transaction"},
+                    {"options", RPCArg::Type::OBJ_NAMED_PARAMS, RPCArg::Optional::OMITTED, "",
+                        {
+                            {"refetch_blocks", RPCArg::Type::BOOL, RPCArg::Optional::OMITTED, "Whether to fetch missing block data for \"blockhash\" from peers (default: enabled)"},
+                            {"refetch_timeout", RPCArg::Type::NUM, RPCArg::Optional::OMITTED, "Maximum time in milliseconds to wait for block data. 0 or omitted means no timeout."},
+                        }},
                 },
                 {
                     RPCResult{"if verbosity is not set or set to 0",
@@ -365,10 +372,13 @@ static RPCHelpMan getrawtransaction()
 
     int verbosity{ParseVerbosity(request.params[1], /*default_verbosity=*/0, /*allow_bool=*/true)};
 
+    std::unique_ptr<interfaces::Handler> prune_lock;
     if (!request.params[2].isNull()) {
-        LOCK(cs_main);
-
         uint256 blockhash = ParseHashV(request.params[2], "parameter 3");
+        const auto refetch_options{GetBlockRefetchOptions(request.context, request.params[3], /*method_default=*/true, request.client_disconnected)};
+        MaybeRefetchBlockData(request.context, blockhash, refetch_options, prune_lock);
+
+        LOCK(cs_main);
         blockindex = chainman.m_blockman.LookupBlockIndex(blockhash);
         if (!blockindex) {
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Block hash not found");
