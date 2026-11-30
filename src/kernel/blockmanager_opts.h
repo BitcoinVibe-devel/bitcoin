@@ -8,6 +8,7 @@
 #include <dbwrapper.h>
 #include <kernel/notifications_interface.h>
 #include <util/fs.h>
+#include <util/fs_helpers.h>
 
 #include <cstdint>
 
@@ -27,6 +28,7 @@ struct BlockManagerOpts {
     uint64_t prune_target{0};
     int64_t prune_target_during_init{-1};
     bool fast_prune{false};
+    NoCowMode blockfile_nocow{NoCowMode::Auto};
     const fs::path blocks_dir;
     Notifications& notifications;
     DBParams block_tree_db_params;

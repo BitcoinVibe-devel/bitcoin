@@ -551,6 +551,7 @@ void SetupServerArgs(ArgsManager& argsman, bool can_listen_ipc)
         " (default: -1 = same value as -prune)", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     argsman.AddArg("-reindex", "If enabled, wipe chain state and block index, and rebuild them from blk*.dat files on disk. Also wipe and rebuild other optional indexes that are active. If an assumeutxo snapshot was loaded, its chainstate will be wiped as well. The snapshot can then be reloaded via RPC. Setting this to auto automatically reindexes the block database if it is corrupted.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     argsman.AddArg("-reindex-chainstate", "If enabled, wipe chain state, and rebuild it from blk*.dat files on disk. If an assumeutxo snapshot was loaded, its chainstate will be wiped as well. The snapshot can then be reloaded via RPC.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
+    argsman.AddArg("-setnocow=<mode>", "Set the NOCOW (no copy-on-write) attribute on selected new empty files, so the filesystem updates their data in place instead of writing changes to newly allocated space. This can reduce fragmentation and disk I/O. 0 disables automatic setting, 1 forces the default set, 'blocks' forces block and undo files, and 'all' forces all supported file types (currently block and undo files). Forced settings are attempted on any supported filesystem. 'auto' sets NOCOW for block and undo files on Btrfs without removing an existing compression attribute. On Btrfs, NOCOW disables file-data checksums and, currently, compression; forcing removes an existing compression attribute only if needed to set NOCOW. Snapshots and shared file copies can still require copy-on-write. Setting this to 0 does not clear existing or inherited NOCOW attributes. (default: auto)", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     argsman.AddArg("-settings=<file>", strprintf("Specify path to dynamic settings data file. Can be disabled with -nosettings. File is written at runtime and not meant to be edited by users (use %s instead for custom settings). Relative paths will be prefixed by datadir location. (default: %s)", BITCOIN_CONF_FILENAME, BITCOIN_SETTINGS_FILENAME), ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     argsman.AddArg("-softwareexpiry", strprintf("Stop working after this POSIX timestamp (default: %s)", DEFAULT_SOFTWARE_EXPIRY), ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::OPTIONS);
 #if HAVE_SYSTEM
@@ -1311,6 +1312,11 @@ bool AppInitParameterInteraction(const ArgsManager& args)
         if (!blockman_result) {
             return InitError(util::ErrorString(blockman_result));
         }
+#if !HAVE_FILE_NOCOW
+        if (blockman_opts_dummy.blockfile_nocow == NoCowMode::Forced) {
+            InitWarning(_("NOCOW was requested with -setnocow, but is not supported on this platform; continuing without setting NOCOW."));
+        }
+#endif
         CTxMemPool::Options mempool_opts{};
         auto mempool_result{ApplyArgsManOptions(args, chainparams, mempool_opts)};
         if (!mempool_result) {

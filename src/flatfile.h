@@ -10,6 +10,7 @@
 
 #include <serialize.h>
 #include <util/fs.h>
+#include <util/fs_helpers.h>
 
 struct FlatFilePos
 {
@@ -48,6 +49,7 @@ private:
     const fs::path m_dir;
     const char* const m_prefix;
     const size_t m_chunk_size;
+    const NoCowMode m_nocow;
 
 public:
     /**
@@ -56,8 +58,9 @@ public:
      * @param dir The base directory that all files live in.
      * @param prefix A short prefix given to all file names.
      * @param chunk_size Disk space is pre-allocated in multiples of this amount.
+     * @param nocow Set NOCOW on empty files: Forced to force, Disabled never, or Auto on Btrfs unless marked for compression.
      */
-    FlatFileSeq(fs::path dir, const char* prefix, size_t chunk_size);
+    FlatFileSeq(fs::path dir, const char* prefix, size_t chunk_size, NoCowMode nocow = NoCowMode::Disabled);
 
     /** Get the name of the file at the given position. */
     fs::path FileName(const FlatFilePos& pos) const;
