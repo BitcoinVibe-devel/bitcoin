@@ -16,9 +16,11 @@
 #include <string>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 class CCoinsViewCache;
 class CFeeRate;
+class Coin;
 class CScript;
 namespace kernel {
 struct MemPoolOptions;
@@ -303,5 +305,7 @@ struct DatacarrierInputCache {
 std::pair<size_t, size_t> DatacarrierBytes(const CTransaction& tx, const CCoinsViewCache& view, const std::vector<size_t>& data_outputs, const std::vector<VerifiedKeys>* verified_keys = nullptr, std::vector<DatacarrierInputCache>* input_cache = nullptr);
 
 int32_t CalculateExtraTxWeight(const CTransaction& tx, const CCoinsViewCache& view, const unsigned int weight_per_data_byte, const std::vector<size_t>& data_outputs);
+int32_t CalculateExtraTxWeight(const CTransaction& tx, const std::vector<Coin>& prevouts, const unsigned int weight_per_data_byte, const std::vector<size_t>& data_outputs = {});
+
 
 #endif // BITCOIN_POLICY_POLICY_H
