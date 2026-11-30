@@ -13,5 +13,6 @@ extern unsigned int g_weight_per_data_byte;
 extern bool g_reject_dead_branches;
 extern bool g_reject_unknown_scripts;
 extern unsigned int g_unproven_field_allowance;
+extern bool g_reject_unproven_keys;
 
 #endif // BITCOIN_POLICY_SETTINGS_H

@@ -449,6 +449,7 @@ BASE_SCRIPTS = [
     'mempool_script_whitelist.py',
     'mempool_swap_htlc_templates.py',
     'mempool_datacarrier_ln_taproot_revoke.py',
+    'mempool_datacarrier_unproven_keys.py',
     'feature_coinstatsindex.py',
     'wallet_orphanedreward.py',
     'wallet_timelock.py',
