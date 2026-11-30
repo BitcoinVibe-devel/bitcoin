@@ -1,135 +1,99 @@
-Bitcoin Knots version 29.5.1.knots20260508 is now available from:
+Bitcoin Vibe Node version 29.5.1.knots20260508.vibe20261130 is now available.
 
-  <https://bitcoinknots.org/files/29.x/29.5.1.knots20260508/>
+Bitcoin Vibe Node ("Vibe") is an automated, LLM-maintained downstream derivative
+of Bitcoin Knots. Every Vibe release is based on the corresponding Knots release
+and adds changes that have not (yet) been merged upstream into Knots.
 
-This release includes various bug fixes and spam filter improvements.
+**No human reviews this fork.** The fork is assembled, audited and released
+solely by an LLM (an automated coding agent): candidates are found, merged and
+audited with no human involvement, and the release is cut automatically.
 
-Please report bugs using the issue tracker at GitHub:
+**Nor are the merged changes necessarily human-reviewed anywhere else.** Many of
+the changes pulled into Vibe are themselves the unreviewed output of other LLMs,
+and some may never have been seen by any human at all. Treat everything in this
+release as unreviewed code.
 
-  <https://github.com/bitcoinknots/bitcoin/issues>
+The automated audit looks for malicious or obfuscated changes before a candidate
+is merged, but it is best-effort and carries all the risks of unreviewed code. Do
+not rely on it as a substitute for human review. Vibe intends not to expose
+security flaws inherited from upstream Knots, but cannot guarantee their absence.
 
-To receive security and update notifications, please subscribe to:
+This release is based on Bitcoin Knots 29.5.1.knots20260508 and includes the
+complete set of fixes from that release (including its security and spam-filter
+fixes), plus the Vibe-specific changes listed below.
 
-  <https://bitcoinknots.org/list/announcements/join/>
+<!-- TODO: fork download URL, issue tracker, and announcement list -->
+Please report bugs using the issue tracker for this fork.
 
 How to Upgrade
 ==============
 
 If you are running an older version, shut it down. Wait until it has completely
 shut down (which might take a few minutes in some cases), then run the
-installer (on Windows) or just copy over `/Applications/Bitcoin-Qt` (on macOS)
-or `bitcoind`/`bitcoin-qt` (on Linux).
+installer (on Windows) or just copy over `/Applications/Bitcoin Vibe Node`
+(on macOS) or `bitcoind`/`bitcoin-qt` (on Linux).
 
-Upgrading directly from very old versions of Bitcoin Core or Knots is possible,
-but it might take some time if the data directory needs to be migrated. Old
-wallet versions of Bitcoin Knots are generally supported.
+Upgrading directly from very old versions of Bitcoin Core, Bitcoin Knots, or an
+earlier Bitcoin Vibe Node release is possible, but it might take some time if
+the data directory needs to be migrated. Old wallet versions are generally
+supported.
 
 Compatibility
-==============
+=============
 
-Bitcoin Knots is supported on operating systems using the Linux kernel, macOS
-13+, and Windows 10+. It is not recommended to use Bitcoin Knots on
-unsupported systems.
+Bitcoin Vibe Node is supported on the same operating systems as the Bitcoin
+Knots release it is based on: systems using the Linux kernel, macOS 13+, and
+Windows 10+. It is not recommended to use Bitcoin Vibe Node on unsupported
+systems.
 
 Known Bugs
 ==========
 
-In various locations, including the GUI's transaction details dialog and the
-`"vsize"` result in many RPC results, transaction virtual sizes may not account
-for an unusually high number of sigops (ie, as determined by the
-`-bytespersigop` policy) or datacarrier penalties (ie, `-datacarriercost`).
-This could result in reporting a lower virtual size than is actually used for
-mempool or mining purposes.
-
-Due to disruption of the shared Bitcoin Transifex repository, this release
-still does not include updated translations, and Bitcoin Knots may be unable
-to do so until/unless that is resolved.
+See the Bitcoin Knots 29.5.1.knots20260508 release notes for known issues that
+are inherited from the base release.
 
 Notable changes
 ===============
 
-Security
---------
+This is the first Bitcoin Vibe Node release. On top of Bitcoin Knots
+29.5.1.knots20260508, it adds:
 
-- CVE-2026-117348 has been fixed: A peer could stall a node, stopping it from
-  processing blocks and transactions for a time, by repeatedly announcing an
-  orphan transaction with many missing parents. (#35878)
+Storage
+-------
 
-- On systems with `-walletnotify` configured, an authenticated RPC caller
-  allowed to create wallets could execute arbitrary commands as the node
-  process account by crafting a wallet name with regex replacement
-  characters. Wallet notification placeholder replacement now treats wallet
-  names literally. (#36048)
+- Block and undo files are now created with the NOCOW (no copy-on-write)
+  attribute on Btrfs, so the filesystem updates them in place instead of
+  copying. This applies by default only on Btrfs; the new `-setnocow` option can
+  force it on other filesystems that support NOCOW.
 
-Policy
-------
+### Storage
 
-- Out of range values for several policy options (`bytespersigop`,
-  `bytespersigopstrict`, `maxscriptsize`, `limitancestorsize`, and
-  `limitdescendantsize`) will now error at startup. (knots#298)
-
-- Keys now count toward the datacarrier limit unless signatures are actually
-  verified against them, so decoy keys can no longer carry data past the limit.
-  (knots#470)
-
-RPC
----
-
-- `testmempoolaccept` and `submitpackage` now correctly apply the
-  `spkreuse=conflict` policy. (knots#514)
-
-### Policy and spam filters
-
-- knots#298 Bugfix: Check bounds of bytespersigop[strict], maxscriptsize, and limit{ancestor,descendant}size params
-- knots#470 policy: credit a pubkey only when a signature verified against it
-- knots#514 policy: Reject script reuse between transactions submitted as one package
+- btrfs-nocow-29 fs: Add optional NOCOW support for block and undo files
 
 ### Net
 
-- #35878 net_processing: process unique tx INVs only
-- knots#502 net: Let feelers through while stale peers hold the outbound target
-- knots#508 torcontrol: Reap launched Tor processes and back off between launches
-
-### Wallet
-
-- #34358 wallet: fix removeprunedfunds bug with conflicting transactions
-- #36048 util: keep wallet names literal in notification commands
-- #36339 wallet: avoid int overflow in listtransactions
+- knots#523 Bugfix: torcontrol: Clear reply handlers and message when disconnecting
 
 ### GUI
 
-- gui#944 Fix out-of-bounds read in RPCParseCommandLine on empty command
+- knots#524 GUI/paymentserver: Cleanup broken IPC connections
 
-### RPC
+### Wallet
 
-- #20551 rpc: Refuse inbound as an addnode connection type
-
-### Misc
-
-- #36286 crypto: Fix MuHash3072 division by itself
-- knots#520 Refactor: Split BIP110 rules into individual flags
-
-### Tests
-
-- knots#513 test: fix a feeler race in p2p_blake2b_outbound_slots case E
-- knots#509 End testnet4 long_coinbase_maturity at block 154801 instead of 158111
+- knots#500 wallet: fix malleated transaction metadata sync (backport of bitcoin/bitcoin#35975)
+- knots#505 wallet: restore replaced_by_txid on malleations of wallets from older versions
 
 Credits
 =======
 
-Thanks to everyone who directly contributed to this release:
+Thanks to everyone who directly contributed code to this release:
 
 - 2rdzy
-- Fabian Jahr
-- Gregory Sanders
-- Jason Sopko
-- Josiah Glosson
-- Kanan
-- Kyle Santiago
-- Lionel Wardhaugh
-- Lőrinc
+- Ava Chow
+- Copilot
+- furszy
 - Luke Dashjr
-- MarcoFalke
-- Martin Zumsande
-- Sayed Nabhan
-- Rob Hamilton
+
+These are the authors of the code newly added by this fork; they did not review
+this release. The fork is assembled and audited automatically by an LLM (see
+above), and some of the added changes were themselves generated by LLMs.
