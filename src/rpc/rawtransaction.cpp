@@ -177,7 +177,7 @@ static void SetXpubOptions(const UniValue& options, bool include_by_default, std
     const UniValue& include_xpubs{options.find_value("include_xpubs")};
     if (!include_xpubs.isNull()) {
         if (include_xpubs.get_bool()) {
-            Assume(xpub_options.has_value());
+            CHECK_NONFATAL(xpub_options.has_value());
             xpub_options->second = true;
         } else {
             xpub_options.reset();
