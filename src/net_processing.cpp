@@ -547,7 +547,7 @@ private:
     };
     std::map<uint256, BlockRefetchRequest> m_block_refetches GUARDED_BY(cs_main);
     NodeId BlockRefetchPeer(const CBlockIndex* block, const std::set<NodeId>& tried, bool include_busy = false) EXCLUSIVE_LOCKS_REQUIRED(cs_main, !m_peer_mutex);
-    const CBlockIndex* FetchBlockIndex(const uint256& hash, const interfaces::BlockRefetchOptions& options) EXCLUSIVE_LOCKS_REQUIRED(!cs_main, !m_peer_mutex);
+    const CBlockIndex* FetchBlockIndex(const uint256& hash, const interfaces::BlockRefetchOptions& options) LOCKS_EXCLUDED(cs_main) EXCLUSIVE_LOCKS_REQUIRED(!m_peer_mutex);
     Mutex m_header_refetch_mutex;
     Mutex m_header_response_mutex;
     std::condition_variable_any m_header_response_cv;
@@ -2035,7 +2035,7 @@ NodeId PeerManagerImpl::BlockRefetchPeer(const CBlockIndex* block, const std::se
     int candidate_score{-1};
     const int tip_height{m_chainman.ActiveChain().Height()};
     const int peer_height{block ? std::max(block->nHeight, tip_height) : tip_height};
-    m_connman.ForEachNode([&](CNode* pnode) {
+    m_connman.ForEachNode([&](CNode* pnode) EXCLUSIVE_LOCKS_REQUIRED(::cs_main) {
         const NodeId id{pnode->GetId()};
         if (tried.count(id) || !pnode->fSuccessfullyConnected || pnode->fDisconnect) return;
         const PeerRef peer{GetPeerRef(id)};
@@ -2108,7 +2108,10 @@ bool PeerManagerImpl::EnsureBlockData(std::span<const CBlockIndex* const> blocks
     previous_prune_lock.reset();
 
     const auto have_all{[&]() EXCLUSIVE_LOCKS_REQUIRED(cs_main) {
-        return std::ranges::all_of(requests, [](const CBlockIndex* block) { return (block->nStatus & BLOCK_HAVE_DATA) != 0; });
+        for (const auto* block : requests) {
+            if ((block->nStatus & BLOCK_HAVE_DATA) == 0) return false;
+        }
+        return true;
     }};
     if (WITH_LOCK(cs_main, return have_all())) return true;
     if (!options.enabled) return false;
@@ -2186,7 +2189,7 @@ const CBlockIndex* PeerManagerImpl::FetchBlockIndex(const uint256& hash, const i
     }};
     std::optional<UniqueLock<Mutex>> lock;
     while (!interrupted()) {
-        lock.emplace(MaybeCheckNotHeld(m_header_refetch_mutex), "m_header_refetch_mutex", __FILE__, __LINE__, /*fTry=*/true);
+        lock.emplace(&m_header_refetch_mutex, "m_header_refetch_mutex", __FILE__, __LINE__, /*fTry=*/true);
         if (*lock) break;
         lock.reset();
         RefetchSleep(deadline);
@@ -3287,7 +3290,7 @@ void PeerManagerImpl::ProcessHeadersMessage(CNode& pfrom, Peer& peer,
     size_t nCount = headers.size();
 
     {
-        LOCK(m_header_response_mutex);
+        UniqueLock<Mutex> response_lock(&m_header_response_mutex, "m_header_response_mutex", __FILE__, __LINE__);
         if (nCount == 1 && m_requested_header == std::make_pair(pfrom.GetId(), headers.front().GetHash())) {
             if (CheckHeadersPoW(headers, m_chainparams.GetConsensus(), peer)) {
                 m_header_response = headers.front();
