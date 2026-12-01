@@ -560,6 +560,10 @@ protected:
     //! is set to true on the snapshot chainstate.
     bool m_disabled GUARDED_BY(::cs_main) {false};
 
+    //! Blocks to connect per ActivateBestChainStep. 1 when this is a historical chainstate;
+    //! 32 otherwise which is used elsewhere as a max of target height and current plus this.
+    int m_blocks_per_step{32};
+
     //! Cached result of LookupBlockIndex(*m_from_snapshot_blockhash)
     const CBlockIndex* m_cached_snapshot_base GUARDED_BY(::cs_main) {nullptr};
 

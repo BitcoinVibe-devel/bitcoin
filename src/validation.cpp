@@ -11,6 +11,7 @@
 #include <chain.h>
 #include <checkqueue.h>
 #include <clientversion.h>
+#include <rpc/server.h>
 #include <consensus/amount.h>
 #include <consensus/consensus.h>
 #include <consensus/merkle.h>
@@ -4135,7 +4136,7 @@ bool Chainstate::ActivateBestChainStep(BlockValidationState& state, CBlockIndex*
     while (fContinue && nHeight != pindexMostWork->nHeight) {
         // Don't iterate the entire list of potential improvements toward the best tip, as we likely only need
         // a few blocks along the way.
-        int nTargetHeight = std::min(nHeight + 32, pindexMostWork->nHeight);
+        int nTargetHeight = std::min(nHeight + m_blocks_per_step, pindexMostWork->nHeight);
         vpindexToConnect.clear();
         vpindexToConnect.reserve(nTargetHeight - nHeight);
         CBlockIndex* pindexIter = pindexMostWork->GetAncestor(nTargetHeight);
@@ -4349,6 +4350,14 @@ bool Chainstate::ActivateBestChain(BlockValidationState& state, std::shared_ptr<
             }
         } // release cs_main
         // When we reach this point, we switched to a new tip (stored in pindexNewTip).
+
+        // Wait until no RPC is in flight before re-acquiring cs_main.
+        if (m_blocks_per_step == 1 && g_rpc_in_flight.load(std::memory_order_acquire) > 0) {
+            std::unique_lock<std::mutex> lock(g_rpc_idle_mutex);
+            g_rpc_idle.wait(lock, [this] {
+                return g_rpc_in_flight.load(std::memory_order_acquire) == 0 || m_chainman.m_interrupt;
+            });
+        }
 
         if (exited_ibd) {
             // If a background chainstate is in use, we may need to rebalance our
@@ -7190,6 +7199,9 @@ util::Result<CBlockIndex*> ChainstateManager::ActivateSnapshot(
     m_active_chainstate->m_chainstate_revalidation_complete = false;
     m_snapshot_chainstate->m_chainstate_revalidation_complete = true;
 
+    // The old active chainstate is now the background validator.
+    m_active_chainstate->m_blocks_per_step = 1;
+
     m_active_chainstate = m_snapshot_chainstate.get();
     m_blockman.m_snapshot_height = this->GetSnapshotBaseHeight();
 
@@ -7689,6 +7701,8 @@ Chainstate& ChainstateManager::ActivateExistingSnapshot(uint256 base_blockhash)
     Assert(!m_snapshot_chainstate->m_mempool);
     m_snapshot_chainstate->m_mempool = m_active_chainstate->m_mempool;
     m_active_chainstate->m_mempool = nullptr;
+    // The old active chainstate is now the background validator.
+    m_active_chainstate->m_blocks_per_step = 1;
     m_active_chainstate = m_snapshot_chainstate.get();
     return *m_snapshot_chainstate;
 }

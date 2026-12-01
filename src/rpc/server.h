@@ -10,11 +10,20 @@
 #include <rpc/util.h>
 
 #include <functional>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <map>
 #include <stdint.h>
 #include <string>
 
 #include <univalue.h>
+
+//! Number of RPC commands currently executing.
+extern std::atomic<int> g_rpc_in_flight;
+//! Notified when g_rpc_in_flight drops to zero.
+extern std::condition_variable g_rpc_idle;
+extern std::mutex g_rpc_idle_mutex;
 
 class CRPCCommand;
 

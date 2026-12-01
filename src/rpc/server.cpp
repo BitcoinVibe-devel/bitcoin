@@ -41,6 +41,9 @@ static GlobalMutex g_rpc_warmup_mutex;
 static std::atomic<bool> g_rpc_running{false};
 static bool fRPCInWarmup GUARDED_BY(g_rpc_warmup_mutex) = true;
 static std::string rpcWarmupStatus GUARDED_BY(g_rpc_warmup_mutex) = "RPC server started";
+std::atomic<int> g_rpc_in_flight{0};
+std::condition_variable g_rpc_idle;
+std::mutex g_rpc_idle_mutex;
 /* Timer-creating functions */
 static RPCTimerInterface* timerInterface = nullptr;
 /* Map of name to timer. */
@@ -559,6 +562,15 @@ static inline JSONRPCRequest transformNamedArguments(const JSONRPCRequest& in, c
 
 static bool ExecuteCommands(const std::vector<const CRPCCommand*>& commands, const JSONRPCRequest& request, UniValue& result)
 {
+    struct InFlightGuard {
+        InFlightGuard() { g_rpc_in_flight.fetch_add(1, std::memory_order_release); }
+        ~InFlightGuard() {
+            if (g_rpc_in_flight.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+                std::lock_guard<std::mutex> lock(g_rpc_idle_mutex);
+                g_rpc_idle.notify_all();
+            }
+        }
+    } in_flight;
     for (const auto& command : commands) {
         if (ExecuteCommand(*command, request, result, &command == &commands.back())) {
             return true;
