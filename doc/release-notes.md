@@ -68,7 +68,7 @@ Storage
 
 ### Storage
 
-- btrfs-nocow-29 fs: Add optional NOCOW support for block and undo files
+- fs: Add optional NOCOW support for block and undo files
 
 ### Net
 
