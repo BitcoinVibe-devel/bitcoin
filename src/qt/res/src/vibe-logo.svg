@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="1in" height="1in" viewBox="144 122 773 773" fill="none" xmlns="http://www.w3.org/2000/svg">
+<!-- Bitcoin Vibe Node mark: an upright Bitcoin-style B on a rounded orange tile,
+     wrapped in concentric "signal" rings. Deliberately distinct from the official
+     Bitcoin logo (upright, not tilted; rounded tile, not a flat circle).
+     Drawn in the same coordinate box as the Bitcoin Knots logo it replaces, so all
+     existing <use> placements stay put.
+     License: MIT
+-->
+<g id="logo">
+	<g transform="translate(144 122) scale(1.509765625)">
+		<rect x="0" y="0" width="512" height="512" rx="116" fill="#F7931A"/>
+		<g fill="none" stroke="#14B8A6" stroke-width="16">
+			<circle cx="256" cy="256" r="150" opacity="0.30"/>
+			<circle cx="256" cy="256" r="196" opacity="0.20"/>
+			<circle cx="256" cy="256" r="242" opacity="0.12"/>
+		</g>
+		<g transform="translate(99 0)" fill="#FFFFFF">
+			<path fill-rule="evenodd" d="M52 80 L160 80 A82 82 0 0 1 160 244 L172 252 A90 90 0 0 1 172 432 L52 432 Z M116 116 L160 116 A46 46 0 0 1 160 208 L116 208 Z M116 288 L172 288 A50 50 0 0 1 172 388 L116 388 Z"/>
+			<rect x="112" y="36" width="26" height="440" rx="13"/>
+			<rect x="182" y="36" width="26" height="440" rx="13"/>
+		</g>
+	</g>
+</g>
+</svg>
