@@ -16,10 +16,10 @@ release as unreviewed code.
 The automated audit looks for malicious or obfuscated changes before a candidate
 is merged, but it is best-effort and carries all the risks of unreviewed code. Do
 not rely on it as a substitute for human review. Vibe intends not to expose
-security flaws inherited from upstream Knots, but cannot guarantee their absence.
+defects inherited from upstream Knots, but cannot guarantee their absence.
 
 This release is based on Bitcoin Knots 29.5.1.knots20260508 and includes the
-complete set of fixes from that release (including its security and spam-filter
+complete set of fixes from that release (including its policy and spam-filter
 fixes), plus the Vibe-specific changes listed below.
 
 <!-- TODO: fork download URL, issue tracker, and announcement list -->
