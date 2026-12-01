@@ -102,6 +102,9 @@ inline int64_t FileTell64(FILE* file)
 int RaiseFileDescriptorLimit(int nMinFD);
 void AllocateFileRange(FILE* file, uint64_t offset, unsigned int length);
 
+/** Set NOCOW on an empty file, optionally only on Btrfs while preserving compression. Errors are logged. */
+void SetFileNoCow(FILE* file, const fs::path& path, bool btrfs_only);
+
 /**
  * Rename src to dest.
  * @return true if the rename was successful.
