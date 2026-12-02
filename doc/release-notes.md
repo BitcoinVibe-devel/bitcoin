@@ -92,6 +92,10 @@ Networking
   `NODE_BLAKE2B` are disconnected, except manually-added, `noban`, address-fetch
   and feeler connections. (knots#412)
 
+- A node no longer begins header sync with a pre-fork peer while a fork-aware
+  (`NODE_BLAKE2B`-advertising) peer is connected; if no fork-aware peer is
+  connected, it still syncs headers from whichever peers it has. (knots#418)
+
 - A node configured `-onlynet=onion` without a usable onion proxy now logs a
   one-time warning telling the operator to set `-proxy`/`-onion`. (knots#529)
 
@@ -169,6 +173,16 @@ RPC and mining
 - A new `scriptthreadsinfo` RPC reports the script-verification throughput
   calibrated at startup. (knots#278)
 
+- New read-only `getminerrevenue` and `getcoinbasepayouts` RPCs summarise how
+  miners were paid over recent blocks (subsidy vs fees, claimed and unclaimed
+  reward, per-block fee share) and how coinbase outputs were distributed across
+  payout scripts. `getminerrevenue` reads undo data, so the blocks it analyses
+  must be unpruned. (knots#415, knots#417)
+
+- The compact-block reconstruction extra-tx cache is now populated only once the
+  node has been asked to mine (`getblocktemplate`); a new read-only
+  `getextratxinfo` RPC reports whether it is enabled. (knots#200)
+
 Wallet
 ------
 
@@ -196,6 +210,10 @@ GUI
 - The Options dialog's SOCKS/Tor proxy fields now validate their input, and the
   collapsible option groups no longer flicker while laying out. (knots#182,
   knots#281)
+
+- The status bar is now laid out in two rows, with the sync progress display
+  centred and the sync-status text and block/connection icons on the first row.
+  (knots#194)
 
 Build
 -----
@@ -256,6 +274,8 @@ Other
 - knots#522 torcontrol: Warn when an established Tor control connection is lost
 - knots#523 Bugfix: torcontrol: Clear reply handlers and message when disconnecting
 - knots#412 net: Disconnect peers lacking NODE_BLAKE2B past the fork height
+- knots#418 net: Never start header sync with a pre-fork peer while a fork-aware peer is connected
+- knots#200 net: Enable the compact-block extra-tx cache only once the node is mining
 - knots#529 torcontrol: Warn when -onlynet=onion has no onion proxy
 - vibe#4 net: Add automatic/on-demand block re-fetching on pruned nodes
 
@@ -268,6 +288,9 @@ Other
 - knots#247 rpc: Add getgeneralinfo expiry field
 - knots#307 rpc: Deliver http:// -blocknotify commands without forking a shell
 - knots#278 rpc: Add scriptthreadsinfo (startup script-verification calibration)
+- knots#415 rpc: Add getminerrevenue (subsidy vs fees over recent blocks)
+- knots#417 rpc: Add getcoinbasepayouts (coinbase payout distribution)
+- knots#200 rpc: Add getextratxinfo (compact-block extra-tx cache status)
 
 ### Wallet
 
@@ -285,6 +308,7 @@ Other
 - knots#331 qt: Fix the RPC console wallet selector (follow the displayed wallet)
 - knots#182 qt: Validate the Options dialog SOCKS/Tor proxy fields
 - knots#281 qt: Rework collapsible option groups (no relayout flicker)
+- knots#194 qt: Two-row status bar with a centred progress display
 
 ### Build
 
@@ -324,6 +348,8 @@ Other
 - knots#248 doc: Clarify the data scope of ZMQ notifications
 - knots#240 validation: Minor LoadChainTip cleanup
 - knots#314 doc: Update CONTRIBUTING.md for Bitcoin Knots
+- knots#251 script: Default-initialise KeyOriginInfo::fingerprint
+- knots#88 contrib/signet: Allow --max-interval below 960
 
 Credits
 =======
@@ -336,9 +362,11 @@ Thanks to everyone who directly contributed code to this release:
 - Ava Chow
 - bigshiny90
 - Bortlesboat
+- btc4547
 - Chris Guida
 - connorslab
 - furszy
+- Garland Key
 - Hennadii Stepanov
 - Jason Sopko
 - jeanpablo
@@ -346,8 +374,10 @@ Thanks to everyone who directly contributed code to this release:
 - Kyle Santiago
 - Léo Haf
 - lucas-naman
+- Lionel Wardhaugh
 - Lőrinc
 - Luke Dashjr
+- Marcel Hernandez
 - Marcel Stampfer
 - MarcoFalke
 - Philip D'Ath
