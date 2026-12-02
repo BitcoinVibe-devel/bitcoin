@@ -220,7 +220,6 @@ Thanks to everyone who directly contributed code to this release:
 - Bortlesboat
 - Chris Guida
 - connorslab
-- Copilot
 - furszy
 - Hennadii Stepanov
 - Jason Sopko
