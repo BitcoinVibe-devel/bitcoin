@@ -308,6 +308,7 @@ static const CRPCConvertParam vRPCConvertParams[] =
     { "getblockstats", 2, "refetch_blocks" },
     { "getblockstats", 2, "refetch_timeout" },
     { "getminerrevenue", 0, "nblocks" },
+    { "getcoinbasepayouts", 0, "nblocks" },
     { "getblockfileinfo", 0, "file_number" },
     { "setprunelock", 1, "lock_info" },
     { "pruneblockchain", 0, "height" },
