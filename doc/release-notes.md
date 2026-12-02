@@ -183,6 +183,11 @@ RPC and mining
   node has been asked to mine (`getblocktemplate`); a new read-only
   `getextratxinfo` RPC reports whether it is enabled. (knots#200)
 
+- Block assembly's coin-age priority selection no longer picks transactions that
+  carry ephemeral dust on their own, since it cannot guarantee the dust is spent
+  in the same block; such transactions are left to fee-based package selection
+  instead. (knots#439)
+
 Wallet
 ------
 
@@ -214,6 +219,11 @@ GUI
 - The status bar is now laid out in two rows, with the sync progress display
   centred and the sync-status text and block/connection icons on the first row.
   (knots#194)
+
+- A new Theme preference in the Display options switches the interface between
+  the system appearance and a light or dark theme, applied through a
+  Fusion-based palette; the GUI's warning and error colors now follow the theme
+  instead of being hard-coded. (knots#283)
 
 Build
 -----
@@ -309,6 +319,7 @@ Other
 - knots#182 qt: Validate the Options dialog SOCKS/Tor proxy fields
 - knots#281 qt: Rework collapsible option groups (no relayout flicker)
 - knots#194 qt: Two-row status bar with a centred progress display
+- knots#283 qt: Add a Fusion-based System/Light/Dark theme selector
 
 ### Build
 
@@ -350,6 +361,7 @@ Other
 - knots#314 doc: Update CONTRIBUTING.md for Bitcoin Knots
 - knots#251 script: Default-initialise KeyOriginInfo::fingerprint
 - knots#88 contrib/signet: Allow --max-interval below 960
+- knots#439 policy: Skip ephemeral-dust transactions in coin-age priority selection
 
 Credits
 =======
@@ -363,6 +375,7 @@ Thanks to everyone who directly contributed code to this release:
 - bigshiny90
 - Bortlesboat
 - btc4547
+- cal-gooo
 - Chris Guida
 - connorslab
 - furszy
