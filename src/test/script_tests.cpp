@@ -2357,7 +2357,7 @@ BOOST_AUTO_TEST_CASE(script_CountUnprovenPubkeys)
     BOOST_CHECK_EQUAL(reported.unverified_keys, 10U);
     BOOST_CHECK_EQUAL(reported.unverified_bytes, 330U);
     reported = {};
-    BOOST_CHECK_EQUAL(one_of_eleven.DatacarrierBytesReusing(0, &one_sig, /*verified_keys=*/nullptr, 0, &reported).first, 0U);
+    BOOST_CHECK_EQUAL(one_of_eleven.DatacarrierBytesReusing(0, &one_sig, /*verified_keys=*/nullptr, /*first=*/0, /*counted=*/0, &reported).first, 0U);
     BOOST_CHECK_EQUAL(reported.unverified_keys, 11U);
 
     // Tapscript counts an x-only key where OP_CHECKSIG or OP_CHECKSIGADD claims it
@@ -2580,7 +2580,7 @@ BOOST_AUTO_TEST_CASE(script_DatacarrierBytes_tx_unproven_keys)
     BOOST_CHECK_EQUAL(UNPROVEN_KEYS_PER_SCRIPT, floor_keys);
     BOOST_CHECK_EQUAL(MAX_UNPROVEN_KEYS_PER_TX, tx_keys);
     const auto first = [](const CMutableTransaction& mtx, const CCoinsViewCache& coins) {
-        return DatacarrierBytes(CTransaction{mtx}, coins).first;
+        return DatacarrierBytes(CTransaction{mtx}, coins, DataOutputBytes(CTransaction{mtx}, &coins)).first;
     };
     CCoinsView dummy;
     BOOST_REQUIRE(g_reject_unproven_keys);
@@ -2671,14 +2671,14 @@ BOOST_AUTO_TEST_CASE(script_DatacarrierBytes_tx_unproven_keys)
             last[i].emplace(script.end() - 2 - 33, script.end() - 2);
         }
         std::vector<DatacarrierInputCache> cache;
-        const size_t static_first{DatacarrierBytes(tx, coins, /*verified_keys=*/nullptr, &cache).first};
+        const size_t static_first{DatacarrierBytes(tx, coins, DataOutputBytes(tx, &coins), /*verified_keys=*/nullptr, &cache).first};
         BOOST_CHECK_EQUAL(static_first, (100 * (10 - floor_keys) - tx_keys) * 33);
-        BOOST_CHECK_EQUAL(DatacarrierBytes(tx, coins, &last, &cache).first, static_first);
-        BOOST_CHECK_EQUAL(DatacarrierBytes(tx, coins, &last).first, static_first);
+        BOOST_CHECK_EQUAL(DatacarrierBytes(tx, coins, DataOutputBytes(tx, &coins), &last, &cache).first, static_first);
+        BOOST_CHECK_EQUAL(DatacarrierBytes(tx, coins, DataOutputBytes(tx, &coins), &last).first, static_first);
         // With nothing verified the per-script count adds one key an input too (11 past its 10)
         const size_t none_first{(100 * (11 - floor_keys) - tx_keys) * 33 + 100 * 33};
-        BOOST_CHECK_EQUAL(DatacarrierBytes(tx, coins, &none, &cache).first, none_first);
-        BOOST_CHECK_EQUAL(DatacarrierBytes(tx, coins, &none).first, none_first);
+        BOOST_CHECK_EQUAL(DatacarrierBytes(tx, coins, DataOutputBytes(tx, &coins), &none, &cache).first, none_first);
+        BOOST_CHECK_EQUAL(DatacarrierBytes(tx, coins, DataOutputBytes(tx, &coins), &none).first, none_first);
     }
 
     // In the recount a P2SH input, its script from the scriptSig, has no verified keys and keeps its static
@@ -2697,14 +2697,14 @@ BOOST_AUTO_TEST_CASE(script_DatacarrierBytes_tx_unproven_keys)
             last[i].emplace(script.end() - 2 - 33, script.end() - 2);
         }
         std::vector<DatacarrierInputCache> cache;
-        const size_t static_first{DatacarrierBytes(tx, coins, /*verified_keys=*/nullptr, &cache).first};
+        const size_t static_first{DatacarrierBytes(tx, coins, DataOutputBytes(tx, &coins), /*verified_keys=*/nullptr, &cache).first};
         BOOST_CHECK_EQUAL(static_first, (7 * (10 - floor_keys) - tx_keys) * 33);
         BOOST_CHECK_EQUAL(cache[0].unproven_keys, 10 - floor_keys);
-        BOOST_CHECK_EQUAL(DatacarrierBytes(tx, coins, &last, &cache).first, static_first);
-        BOOST_CHECK_EQUAL(DatacarrierBytes(tx, coins, &last).first, static_first);
+        BOOST_CHECK_EQUAL(DatacarrierBytes(tx, coins, DataOutputBytes(tx, &coins), &last, &cache).first, static_first);
+        BOOST_CHECK_EQUAL(DatacarrierBytes(tx, coins, DataOutputBytes(tx, &coins), &last).first, static_first);
         const size_t none_first{(4 * (10 - floor_keys) + 3 * (11 - floor_keys) - tx_keys) * 33 + 3 * 33};
-        BOOST_CHECK_EQUAL(DatacarrierBytes(tx, coins, &none, &cache).first, none_first);
-        BOOST_CHECK_EQUAL(DatacarrierBytes(tx, coins, &none).first, none_first);
+        BOOST_CHECK_EQUAL(DatacarrierBytes(tx, coins, DataOutputBytes(tx, &coins), &none, &cache).first, none_first);
+        BOOST_CHECK_EQUAL(DatacarrierBytes(tx, coins, DataOutputBytes(tx, &coins), &none).first, none_first);
     }
 }
 
