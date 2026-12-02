@@ -246,6 +246,12 @@ void BlockAssembler::addPriorityTxs(const CTxMemPool& mempool, int &nPackagesSel
 
     vecPriority.reserve(mempool.mapTx.size());
     for (auto mi = mempool.mapTx.begin(); mi != mempool.mapTx.end(); ++mi) {
+        // Priority selection considers transactions individually, so it cannot
+        // guarantee that ephemeral dust is spent in the same block. Leave
+        // these transactions to fee-based package selection instead.
+        if (!GetDust(mi->GetTx(), mempool.m_opts.dust_relay_feerate).empty()) {
+            continue;
+        }
         // Use the same modified fees and policy vsize as package selection.
         // Below-floor parents remain eligible through fee-paying descendants
         // in addPackageTxs, rather than being selected individually here.
