@@ -2433,16 +2433,16 @@ BOOST_AUTO_TEST_CASE(script_DatacarrierBytes_tx_verified_keys)
         }
         mtx.vout.emplace_back(COIN, CScript() << OP_TRUE);
         const CTransaction leaf_tx{mtx};
-        BOOST_CHECK_EQUAL(DatacarrierBytes(leaf_tx, view).first, 34U);
+        BOOST_CHECK_EQUAL(DatacarrierBytes(leaf_tx, view, DataOutputBytes(leaf_tx, &view)).first, 34U);
         for (const auto& keys : key_sets) {
             std::vector<DatacarrierInputCache> cache;
-            DatacarrierBytes(leaf_tx, view, /*verified_keys=*/nullptr, &cache);
-            BOOST_CHECK(DatacarrierBytes(leaf_tx, view, &keys, &cache) == DatacarrierBytes(leaf_tx, view, &keys));
+            DatacarrierBytes(leaf_tx, view, DataOutputBytes(leaf_tx, &view), /*verified_keys=*/nullptr, &cache);
+            BOOST_CHECK(DatacarrierBytes(leaf_tx, view, DataOutputBytes(leaf_tx, &view), &keys, &cache) == DatacarrierBytes(leaf_tx, view, DataOutputBytes(leaf_tx, &view), &keys));
         }
         // With one of the decoy's 15 keys verified that is 132 bytes for the decoy and the leaf's 34
         std::vector<DatacarrierInputCache> cache;
-        DatacarrierBytes(leaf_tx, view, /*verified_keys=*/nullptr, &cache);
-        BOOST_CHECK_EQUAL(DatacarrierBytes(leaf_tx, view, &verified_both, &cache).first, 166U);
+        DatacarrierBytes(leaf_tx, view, DataOutputBytes(leaf_tx, &view), /*verified_keys=*/nullptr, &cache);
+        BOOST_CHECK_EQUAL(DatacarrierBytes(leaf_tx, view, DataOutputBytes(leaf_tx, &view), &verified_both, &cache).first, 166U);
     }
 }
 
