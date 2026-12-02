@@ -1,4 +1,4 @@
-Bitcoin Vibe Node version 29.5.1.knots20260508.vibe20261130 is now available.
+Bitcoin Vibe Node version 29.5.1.knots20260508.vibe20261202 is now available.
 
 Bitcoin Vibe Node ("Vibe") is an automated, LLM-maintained downstream derivative
 of Bitcoin Knots. Every Vibe release is based on the corresponding Knots release
