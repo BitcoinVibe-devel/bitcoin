@@ -370,6 +370,7 @@ BASE_SCRIPTS = [
     'mining_blockmintxfeerampstart.py',
     'mining_mainnet.py',
     'feature_signet.py',
+    'feature_miner_revenue.py',
     'p2p_mutated_blocks.py',
     'wallet_implicitsegwit.py --legacy-wallet',
     'rpc_named_arguments.py',
