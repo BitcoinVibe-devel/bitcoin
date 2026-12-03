@@ -76,8 +76,8 @@ def package(args):
     manifest = (args.stage / 'AndroidManifest.xml').read_text(encoding='utf-8')
     tree = ET.fromstring(manifest)
     package_name = tree.get('package')
-    if package_name != 'org.bitcoinknots.qt':
-        raise ValueError('Expected the Bitcoin Knots GUI package')
+    if package_name != 'org.bitcoinknots.qt.vibe':
+        raise ValueError('Expected the Bitcoin Vibe Node GUI package')
     manifest = manifest.replace('${applicationId}', package_name)
     if '${' in manifest or '%%INSERT_' in manifest:
         raise ValueError('Unresolved Android manifest placeholder')
@@ -122,7 +122,7 @@ def package(args):
     if not sources:
         raise ValueError('Missing application Java sources')
     for name in ('ConfigEditor', 'DeviceConditions', 'KnotsActivity'):
-        if not (args.stage / f'src/org/bitcoinknots/qt/{name}.java').is_file():
+        if not (args.stage / f'src/org/bitcoinknots/qt/vibe/{name}.java').is_file():
             raise ValueError(f'Missing application Java source: {name}')
     classes = args.work / 'classes'
     invoke(args.javac, '-source', '8', '-target', '8', '-encoding', 'UTF-8',

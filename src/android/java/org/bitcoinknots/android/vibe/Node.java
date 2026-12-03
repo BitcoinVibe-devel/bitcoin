@@ -2,7 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or https://opensource.org/license/mit/.
 
-package org.bitcoinknots.android;
+package org.bitcoinknots.android.vibe;
 
 /** In-process node module. The embedding application owns threading and lifecycle. */
 public final class Node {

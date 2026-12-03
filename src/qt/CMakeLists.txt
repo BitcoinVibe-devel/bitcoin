@@ -420,9 +420,9 @@ if(ANDROID)
   compute_android_version_code(android_version_code "${CLIENT_VERSION_SUFFIX}" "${CLIENT_VERSION_RC}" "${ANDROID_VERSION_CODE}")
   set(android_package_dir "${CMAKE_CURRENT_BINARY_DIR}/android")
   configure_file(android/AndroidManifest.xml "${android_package_dir}/AndroidManifest.xml" COPYONLY)
-  configure_file(android/src/org/bitcoinknots/qt/DeviceConditions.java "${android_package_dir}/src/org/bitcoinknots/qt/DeviceConditions.java" COPYONLY)
-  configure_file(android/src/org/bitcoinknots/qt/ConfigEditor.java "${android_package_dir}/src/org/bitcoinknots/qt/ConfigEditor.java" COPYONLY)
-  configure_file(android/src/org/bitcoinknots/qt/KnotsActivity.java "${android_package_dir}/src/org/bitcoinknots/qt/KnotsActivity.java" COPYONLY)
+  configure_file(android/src/org/bitcoinknots/qt/vibe/DeviceConditions.java "${android_package_dir}/src/org/bitcoinknots/qt/vibe/DeviceConditions.java" COPYONLY)
+  configure_file(android/src/org/bitcoinknots/qt/vibe/ConfigEditor.java "${android_package_dir}/src/org/bitcoinknots/qt/vibe/ConfigEditor.java" COPYONLY)
+  configure_file(android/src/org/bitcoinknots/qt/vibe/KnotsActivity.java "${android_package_dir}/src/org/bitcoinknots/qt/vibe/KnotsActivity.java" COPYONLY)
   # Package the application-owned adaptive launcher resources.
   foreach(android_icon_resource IN ITEMS
     drawable/ic_launcher_foreground.xml
@@ -434,7 +434,7 @@ if(ANDROID)
   endforeach()
   set_target_properties(bitcoin-qt PROPERTIES
     QT_ANDROID_PACKAGE_SOURCE_DIR "${android_package_dir}"
-    QT_ANDROID_PACKAGE_NAME "org.bitcoinknots.qt"
+    QT_ANDROID_PACKAGE_NAME "org.bitcoinknots.qt.vibe"
     QT_ANDROID_MIN_SDK_VERSION 28
     QT_ANDROID_TARGET_SDK_VERSION 36
     QT_ANDROID_COMPILE_SDK_VERSION 36

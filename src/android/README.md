@@ -12,7 +12,7 @@ The separate Qt GUI target is a complete application.
 Build the module using the Android toolchain and `BUILD_ANDROID_MODULE=ON`.
 Package `libknots.so` and its required shared libraries for the selected ABI in
 the host application. The Java class is
-`org.bitcoinknots.android.Node`; it loads `knots`. It uses only Java 8 APIs and can
+`org.bitcoinknots.android.vibe.Node`; it loads `knots`. It uses only Java 8 APIs and can
 be compiled into `classes.jar` without Android framework classes. Native hosts
 can include the standalone C header `bitcoin_knots_node.h`.
 
@@ -32,7 +32,7 @@ enabled `-daemon` and `-daemonwait`, including settings loaded from configuratio
 ```java
 // privateDataDirectory must already exist and belong to this application.
 Thread worker = new Thread(() -> {
-    int status = org.bitcoinknots.android.Node.run(new String[] {
+    int status = org.bitcoinknots.android.vibe.Node.run(new String[] {
         "-datadir=" + privateDataDirectory,
         "-networkactive=0"
     });
@@ -41,7 +41,7 @@ Thread worker = new Thread(() -> {
 worker.start();
 
 // Later, request shutdown from a host thread:
-org.bitcoinknots.android.Node.stop();
+org.bitcoinknots.android.vibe.Node.stop();
 // Wait on a suitable worker/lifecycle thread, never the Android UI thread:
 worker.join();
 ```
