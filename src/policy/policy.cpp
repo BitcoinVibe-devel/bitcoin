@@ -900,7 +900,9 @@ std::pair<size_t, size_t> DatacarrierBytes(const CTransaction& tx, const CCoinsV
         } else {
             dcb = script.DatacarrierBytes(0, &txin.scriptWitness, FollowDeadBranches(txin), input_keys);
         }
-        ret.first += dcb.first;
+        // The script-level count and the field budget both price what no signature proves: charge an input the
+        // stricter of the two, never the sum.
+        ret.first += std::max(dcb.first, scriptshape::FieldBudgetBytes(utxo.scriptPubKey, txin, input_keys));
         ret.second += dcb.second;
     }
     if (::g_reject_bpub) ret.second += BPUBBytes(tx);
@@ -927,7 +929,8 @@ static int32_t ExtraTxWeight(const CTransaction& tx, SpentScript spent_script, c
             auto[script, consensus_weight_per_byte] = GetScriptForTransactionInput(spent_script(i), txin);
             if (weight_per_data_byte > consensus_weight_per_byte) {
                 const auto dcb = script.DatacarrierBytes(0, &txin.scriptWitness, FollowDeadBranches(txin));
-                mod_weight += int64_t(dcb.first + dcb.second) * (weight_per_data_byte - consensus_weight_per_byte);
+                // Priced as DatacarrierBytes counts it: the stricter of the script-level count and the field budget.
+                mod_weight += int64_t(std::max(dcb.first, scriptshape::FieldBudgetBytes(spent_script(i), txin)) + dcb.second) * (weight_per_data_byte - consensus_weight_per_byte);
             }
         }
         if (::g_reject_bpub) mod_weight += int64_t(BPUBBytes(tx)) * (weight_per_data_byte - 1);
