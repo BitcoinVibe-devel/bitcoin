@@ -71,12 +71,12 @@ fi
         mkdir -p module/META-INF/licenses
         cp -R "$GUIX_ENVIRONMENT/share/licenses/android-runtime" module/META-INF/licenses/
         cat > module/AndroidManifest.xml <<'MANIFEST'
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.bitcoinknots.android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.bitcoinknots.android.vibe">
     <uses-sdk android:minSdkVersion="28" />
 </manifest>
 MANIFEST
         javac --release 8 -encoding UTF-8 -d java-classes \
-            src/android/java/org/bitcoinknots/android/Node.java
+            src/android/java/org/bitcoinknots/android/vibe/Node.java
         python3 contrib/android/zip.py java-classes module/classes.jar
         python3 contrib/android/zip.py module "$OUTDIR/$DISTNAME-$HOST-module.aar"
         python3 contrib/android/verify.py --check-security "$OUTDIR/$DISTNAME-$HOST-module.aar"

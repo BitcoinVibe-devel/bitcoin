@@ -123,7 +123,7 @@ extern "C" BITCOIN_KNOTS_NODE_API void bitcoin_knots_node_interrupt(void)
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_org_bitcoinknots_android_Node_run(JNIEnv* env, jclass, jobjectArray args)
+Java_org_bitcoinknots_android_vibe_Node_run(JNIEnv* env, jclass, jobjectArray args)
 {
     if (!args) return BITCOIN_KNOTS_NODE_INVALID_ARGUMENT;
     try {
@@ -153,7 +153,7 @@ Java_org_bitcoinknots_android_Node_run(JNIEnv* env, jclass, jobjectArray args)
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_org_bitcoinknots_android_Node_stop(JNIEnv*, jclass)
+Java_org_bitcoinknots_android_vibe_Node_stop(JNIEnv*, jclass)
 {
     bitcoin_knots_node_interrupt();
 }

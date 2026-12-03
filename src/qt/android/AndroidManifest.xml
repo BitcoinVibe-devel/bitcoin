@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.bitcoinknots.qt"
+    package="org.bitcoinknots.qt.vibe"
     android:installLocation="internalOnly"
     android:versionCode="-- %%INSERT_VERSION_CODE%% --"
     android:versionName="-- %%INSERT_VERSION_NAME%% --">
@@ -14,16 +14,16 @@
     <application
         android:name="org.qtproject.qt.android.bindings.QtApplication"
         android:hardwareAccelerated="true"
-        android:label="Bitcoin Knots"
+        android:label="Bitcoin Vibe Node"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:extractNativeLibs="false"
         android:allowBackup="false"
         android:fullBackupContent="false">
         <activity
-            android:name="org.bitcoinknots.qt.KnotsActivity"
+            android:name="org.bitcoinknots.qt.vibe.KnotsActivity"
             android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
-            android:label="Bitcoin Knots"
+            android:label="Bitcoin Vibe Node"
             android:launchMode="singleTop"
             android:screenOrientation="unspecified"
             android:exported="true">

@@ -2,7 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-package org.bitcoinknots.qt;
+package org.bitcoinknots.qt.vibe;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;

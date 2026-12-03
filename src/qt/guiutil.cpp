@@ -591,7 +591,7 @@ bool openBitcoinConf()
     const int result = QNativeInterface::QAndroidApplication::runOnAndroidMainThread([path]() -> QVariant {
         const auto context = QNativeInterface::QAndroidApplication::context();
         const QJniObject filename = QJniObject::fromString(path);
-        const jint status = QJniObject::callStaticMethod<jint>("org/bitcoinknots/qt/ConfigEditor", "open", "(Landroid/content/Context;Ljava/lang/String;)I", context.object(), filename.object<jstring>());
+        const jint status = QJniObject::callStaticMethod<jint>("org/bitcoinknots/qt/vibe/ConfigEditor", "open", "(Landroid/content/Context;Ljava/lang/String;)I", context.object(), filename.object<jstring>());
         QJniEnvironment env;
         if (env->ExceptionCheck()) {
             env->ExceptionClear();

@@ -12,7 +12,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-ACTIVITY = ROOT / 'src/qt/android/src/org/bitcoinknots/qt/KnotsActivity.java'
+ACTIVITY = ROOT / 'src/qt/android/src/org/bitcoinknots/qt/vibe/KnotsActivity.java'
 
 FIXTURES = {
     'android/content/pm/ApplicationInfo.java': '''
@@ -75,8 +75,8 @@ public class QtActivity {
     }
 }
 ''',
-    'org/bitcoinknots/qt/ActivityIntentProbe.java': '''
-package org.bitcoinknots.qt;
+    'org/bitcoinknots/qt/vibe/ActivityIntentProbe.java': '''
+package org.bitcoinknots.qt.vibe;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
@@ -146,7 +146,7 @@ class ActivityIntentTests(unittest.TestCase):
                 sources.append(str(path))
             classes = root / 'classes'
             subprocess.run(['javac', '--release', '8', '-d', str(classes), *sources], check=True)
-            subprocess.run(['java', '-cp', str(classes), 'org.bitcoinknots.qt.ActivityIntentProbe'], check=True)
+            subprocess.run(['java', '-cp', str(classes), 'org.bitcoinknots.qt.vibe.ActivityIntentProbe'], check=True)
 
 
 if __name__ == '__main__':

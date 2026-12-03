@@ -18,7 +18,7 @@
 #include <mutex>
 
 namespace {
-constexpr auto CONDITIONS_CLASS = "org/bitcoinknots/qt/DeviceConditions";
+constexpr auto CONDITIONS_CLASS = "org/bitcoinknots/qt/vibe/DeviceConditions";
 constexpr int CELLULAR_METERED_OR_UNKNOWN = 1;
 constexpr int ON_BATTERY_OR_UNKNOWN = 2;
 std::mutex g_bridge_mutex;

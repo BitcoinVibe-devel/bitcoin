@@ -1,7 +1,7 @@
 // Copyright (c) 2026 The Bitcoin Knots developers
 // Distributed under the MIT software license, see the accompanying file COPYING.
 
-package org.bitcoinknots.qt;
+package org.bitcoinknots.qt.vibe;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
