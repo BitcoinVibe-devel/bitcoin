@@ -149,6 +149,14 @@ Memory
   node is OOM-killed, and `-lowmem` now defaults on at a 256 MiB threshold.
   (knots#261, knots#279)
 
+Validation
+----------
+
+- While a UTXO snapshot is active, the background chainstate revalidates history
+  one block at a time instead of in 32-block bursts, and yields between blocks
+  while an RPC call is in flight, so RPCs that need the validation lock no longer
+  stall behind long stretches of background revalidation. (vibe#6)
+
 RPC and mining
 --------------
 
@@ -375,6 +383,7 @@ Other
 - knots#251 script: Default-initialise KeyOriginInfo::fingerprint
 - knots#88 contrib/signet: Allow --max-interval below 960
 - knots#439 policy: Skip ephemeral-dust transactions in coin-age priority selection
+- vibe#6 validation: Connect one block per step on the background chainstate
 
 Credits
 =======
