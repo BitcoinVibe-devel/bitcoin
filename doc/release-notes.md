@@ -225,6 +225,15 @@ GUI
   Fusion-based palette; the GUI's warning and error colors now follow the theme
   instead of being hard-coded. (knots#283)
 
+Android
+-------
+
+- A native Android (arm64) build is now produced entirely from source: the Qt
+  GUI is packaged as an APK / Android App Bundle (with detached-signing support),
+  and the node is also available as an embeddable C/JNI module. The build uses a
+  source-built AOSP/LLVM toolchain, Qt 6.12, D8 and AAPT2, with no Gradle and no
+  prebuilt AndroidX, JDK, or Soong binaries. (vibe#5)
+
 Build
 -----
 
@@ -320,6 +329,7 @@ Other
 - knots#281 qt: Rework collapsible option groups (no relayout flicker)
 - knots#194 qt: Two-row status bar with a centred progress display
 - knots#283 qt: Add a Fusion-based System/Light/Dark theme selector
+- vibe#5 android: Add a native Android (arm64) GUI application target
 
 ### Build
 
@@ -332,6 +342,9 @@ Other
 - knots#408 contrib: Retarget verify-binaries to Bitcoin Knots
 - knots#530 ci: Pin test-each-commit to the ubuntu-24.04 image
 - knots#224 build: Split the Coverage genhtml HTML_OPTS from LCOV_OPTS
+- vibe#5 guix: Build a source-only Android (arm64) distribution (AOSP/LLVM toolchains, Qt 6.12, D8, AAPT2, signing tools), without Gradle or prebuilt AndroidX/JDK binaries
+- vibe#5 android: Package the Qt app as an APK / Android App Bundle with deterministic archives and detached APK/AAB signing and verification
+- vibe#5 android: Expose the node as an embeddable C and JNI module
 
 ### Tests
 
