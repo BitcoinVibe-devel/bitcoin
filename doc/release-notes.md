@@ -1,4 +1,4 @@
-Bitcoin Vibe Node version 29.5.1.knots20260508.vibe20261203 is now available.
+Bitcoin Vibe Node version 29.5.1.knots20260508.vibe20261205 is now available.
 
 Bitcoin Vibe Node ("Vibe") is an automated, LLM-maintained downstream derivative
 of Bitcoin Knots. Every Vibe release is based on the corresponding Knots release
@@ -112,11 +112,12 @@ Relay policy and fees
 - TRUC (topologically restricted until confirmation, "v3") mempool restrictions
   are now enforced by default. (knots#447)
 
-- Relay policy now classifies revealed input scripts by shape and refuses
-  unknown shapes by default, and unproven script fields and unproven multisig
-  keys are counted against the `-datacarriersize` budget. LND's taproot
-  revocation leaf is now recognised and may relay within that budget.
-  (knots#481, knots#487, knots#527)
+- Relay policy now classifies revealed input scripts by shape. The new
+  `-rejectunknowninputscripts` option (off by default) refuses unknown shapes
+  and counts unproven script fields past `-unprovenfieldallowance`, together
+  with unproven multisig keys, against the `-datacarriersize` budget. Off, no
+  script is refused and nothing is counted. LND's taproot revocation leaf is
+  among the recognised shapes. (knots#481, knots#487, knots#527)
 
 - `-rejecttokens` now also recognises JSON-shaped and Omni-layer token
   messages. (knots#489)
@@ -281,7 +282,7 @@ Other
 
 - knots#389 policy: Count output hashes and keys that are really data toward the datacarrier limit (-rejectfakeoutputs, default on)
 - knots#447 policy: Enforce TRUC restrictions by default
-- knots#481 policy: Refuse unknown revealed input script shapes by default; count unproven script fields toward -datacarriersize
+- knots#481 policy: Classify revealed input script shapes; add -rejectunknowninputscripts (off by default) and count unproven script fields toward -datacarriersize
 - knots#487 policy: Relay LND's taproot revocation leaf within -datacarriersize
 - knots#489 policy: Add JSON and Omni token messages to -rejecttokens
 - knots#525 policy: Read BPUB multisigs with any opcodes after them
