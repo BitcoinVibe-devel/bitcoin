@@ -443,6 +443,12 @@ OptionsDialog::OptionsDialog(QWidget* parent, bool enableWallet)
     verticalLayout_Spamfiltering->addWidget(subdustfeepenalty);
     FixTabOrder(subdustfeepenalty);
 
+    rejectnetnegativeinputs = new QCheckBox(groupBox_Spamfiltering);
+    rejectnetnegativeinputs->setText(tr("Reject overly net-negative value inputs"));
+    rejectnetnegativeinputs->setToolTip(tr("Reject transactions containing inputs whose spending cost (at the transaction's feerate) exceeds the value of the input being spent. Key-path spends are always allowed."));
+    verticalLayout_Spamfiltering->addWidget(rejectnetnegativeinputs);
+    FixTabOrder(rejectnetnegativeinputs);
+
     minrelaytxfee = new BitcoinAmountField(groupBox_Spamfiltering);
     CreateOptionUI(verticalLayout_Spamfiltering, minrelaytxfee, tr("Ignore transactions offering miners less than %s per kvB in transaction fees."));
 
@@ -573,6 +579,20 @@ OptionsDialog::OptionsDialog(QWidget* parent, bool enableWallet)
         const double w = d * 4;
         const double wf = floor(w);
         if (w != wf) datacarriercost->setValue(wf / 4);
+    });
+
+    scriptsigcost = new QDoubleSpinBox(groupBox_Spamfiltering);
+    scriptsigcost->setDecimals(2);
+    scriptsigcost->setStepType(QAbstractSpinBox::DefaultStepType);
+    scriptsigcost->setSingleStep(0.25);
+    scriptsigcost->setMinimum(0.25);
+    scriptsigcost->setMaximum(MAX_BLOCK_SERIALIZED_SIZE);
+    scriptsigcost->setToolTip(tr("Signature data in pre-segwit inputs is charged 1 vbyte per actual byte, while the equivalent data in a segwit input is charged only 0.25 vB/B. Setting 0.25 vB/B here extends that same discount to pre-segwit inputs, and a higher value biases against them. This only affects how transactions are prioritized for relay and mining; it never changes their consensus weight."));
+    CreateOptionUI(verticalLayout_Spamfiltering, scriptsigcost, tr("Weigh pre-segwit signature data as %s virtual bytes per actual byte."));
+    connect(scriptsigcost, QOverload<double>::of(&QDoubleSpinBox::valueChanged), [&](double d){
+        const double w = d * 4;
+        const double wf = floor(w);
+        if (w != wf) scriptsigcost->setValue(wf / 4);
     });
 
     rejectnonstddatacarrier = new QCheckBox(groupBox_Spamfiltering);
@@ -982,6 +1002,7 @@ void OptionsDialog::setMapper()
     mapper->addMapping(rejectparasites, OptionsModel::rejectparasites);
     mapper->addMapping(rejecttokens, OptionsModel::rejecttokens);
     mapper->addMapping(subdustfeepenalty, OptionsModel::subdustfeepenalty);
+    mapper->addMapping(rejectnetnegativeinputs, OptionsModel::rejectnetnegativeinputs);
     mapper->addMapping(rejectspkreuse, OptionsModel::rejectspkreuse);
     mapper->addMapping(minrelaytxfee, OptionsModel::minrelaytxfee);
     mapper->addMapping(minrelaycoinblocks, OptionsModel::minrelaycoinblocks);
@@ -999,6 +1020,7 @@ void OptionsDialog::setMapper()
     mapper->addMapping(maxscriptsize, OptionsModel::maxscriptsize);
     mapper->addMapping(maxtxlegacysigops, OptionsModel::maxtxlegacysigops);
     mapper->addMapping(datacarriercost, OptionsModel::datacarriercost);
+    mapper->addMapping(scriptsigcost, OptionsModel::scriptsigcost);
     mapper->addMapping(datacarriersize, OptionsModel::datacarriersize);
     mapper->addMapping(rejectnonstddatacarrier, OptionsModel::rejectnonstddatacarrier);
     mapper->addMapping(dustrelayfee, OptionsModel::dustrelayfee);

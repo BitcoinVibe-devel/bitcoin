@@ -92,6 +92,7 @@ public:
         rejectparasites,        // bool
         rejecttokens,           // bool
         subdustfeepenalty,      // bool
+        rejectnetnegativeinputs,    // bool
         rejectspkreuse,         // bool
         minrelaytxfee,
         minrelaycoinblocks,
@@ -110,6 +111,7 @@ public:
         maxscriptsize,
         maxtxlegacysigops,
         datacarriercost,        // double
+        scriptsigcost,          // double
         datacarriersize,
         rejectnonstddatacarrier,  // bool
         dustrelayfee,

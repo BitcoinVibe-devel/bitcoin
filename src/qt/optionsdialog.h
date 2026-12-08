@@ -139,6 +139,7 @@ private:
     QCheckBox *rejectparasites;
     QCheckBox *rejecttokens;
     QCheckBox *subdustfeepenalty;
+    QCheckBox *rejectnetnegativeinputs;
     QCheckBox *rejectspkreuse;
     BitcoinAmountField *minrelaytxfee;
     BitcoinAmountField *minrelaycoinblocks;
@@ -157,6 +158,7 @@ private:
     QSpinBox *maxtxlegacysigops;
     QSpinBox *datacarriersize;
     QDoubleSpinBox *datacarriercost;
+    QDoubleSpinBox *scriptsigcost;
     QCheckBox *rejectnonstddatacarrier;
     BitcoinAmountField *dustrelayfee;
     QCheckBox *dustdynamic_enable;
