@@ -919,17 +919,14 @@ static size_t OddRunBytes(const size_t run_bytes, const size_t last_bytes, const
  * the charge is the larger of the two, so knowing more can only ever add to it. Odd pushes are no key
  * under either guess, so they are counted as data the same way regardless.
  */
-static size_t UnprovenPubkeyBytes(const CScript& script, const CScriptWitness* witness, const VerifiedKeys* verified_keys)
+UnprovenPubkeys CountUnprovenPubkeys(const CScript& script, const CScriptWitness* witness, const VerifiedKeys* verified_keys)
 {
-    /** Unproven pubkeys a script may carry before the rest are counted as data. Set so that ordinary
-     *  multisig, including wide federations, is charged nothing at all: the budget is per
-     *  transaction, so any per-input charge accumulates across inputs and would reject real spends. */
-    static constexpr size_t MAX_UNPROVEN_PUBKEYS{10};
-
     size_t pubkeys{0}, provable{0};
     // The bytes of the counted pubkeys that no verified signature vouches for, and the share of those
     // in the current push run. Without a set of verified keys every counted push is unverified.
     size_t unverified_bytes{0}, push_run_unverified_bytes{0};
+    // The same pushes counted one per key
+    size_t unverified_keys{0}, push_run_unverified_keys{0};
     // The current run of adjacent pubkey pushes, and the count that opened it. A well-formed
     // m-of-n closes as <m> <pubkey>*n <n> OP_CHECKMULTISIG, and only that shape credits m.
     size_t run_keys{0};
@@ -963,7 +960,7 @@ static size_t UnprovenPubkeyBytes(const CScript& script, const CScriptWitness* w
         opcodetype op, last{OP_INVALIDOPCODE};
         std::vector<unsigned char> data;
         for (CScript::const_iterator it{script.begin()}; it < script.end(); last = op) {
-            if (!script.GetOp(it, op, data)) return 0;
+            if (!script.GetOp(it, op, data)) return {};
             if (envelope) {
                 if (op == OP_IF || op == OP_NOTIF) {
                     ++envelope;
@@ -981,7 +978,7 @@ static size_t UnprovenPubkeyBytes(const CScript& script, const CScriptWitness* w
 
     for (CScript::const_iterator it{script.begin()}; it < script.end();) {
         // The caller counts an unparsable script whole, and the iterator may not have advanced.
-        if (!script.GetOp(it, opcode, push_data)) return 0;
+        if (!script.GetOp(it, opcode, push_data)) return {};
         const bool enveloped{inside_noop != 0};
         const bool is_pubkey{IsPubkeyPush(opcode, push_data) && !(segwit_multisig && push_data.size() == CPubKey::SIZE)};
         const bool is_xonly{IsXOnlyPush(opcode, push_data)};
@@ -1009,6 +1006,8 @@ static size_t UnprovenPubkeyBytes(const CScript& script, const CScriptWitness* w
             if (!is_verified) {
                 push_run_unverified_bytes += push_data.size();
                 unverified_bytes += push_data.size();
+                ++push_run_unverified_keys;
+                ++unverified_keys;
             }
             is_key = true;
         } else if (is_xonly) {
@@ -1021,12 +1020,16 @@ static size_t UnprovenPubkeyBytes(const CScript& script, const CScriptWitness* w
             // The caller counts the whole run as dropped data, so do not charge it again.
             pubkeys -= push_run_keys;
             unverified_bytes -= push_run_unverified_bytes;
+            unverified_keys -= push_run_unverified_keys;
             run_keys = 0;
             multi_a_keys = 0;
         } else if (opcode == OP_CHECKSIG || opcode == OP_CHECKSIGVERIFY) {
             if (last_is_xonly) {
                 ++pubkeys;
-                if (!last_is_verified) unverified_bytes += last_key_size;
+                if (!last_is_verified) {
+                    unverified_bytes += last_key_size;
+                    ++unverified_keys;
+                }
             }
             ++provable;
             run_keys = 0;
@@ -1035,7 +1038,10 @@ static size_t UnprovenPubkeyBytes(const CScript& script, const CScriptWitness* w
         } else if (opcode == OP_CHECKSIGADD) {
             if (last_is_xonly) {
                 ++pubkeys;
-                if (!last_is_verified) unverified_bytes += last_key_size;
+                if (!last_is_verified) {
+                    unverified_bytes += last_key_size;
+                    ++unverified_keys;
+                }
             }
             // The run is credited the k it closes on, so a key earns nothing on its own here.
             multi_a_keys = (multi_a_keys && last_is_key) ? multi_a_keys + 1 : 0;
@@ -1063,7 +1069,7 @@ static size_t UnprovenPubkeyBytes(const CScript& script, const CScriptWitness* w
         }
 
         const bool is_push{IsRunPush(opcode)};
-        if (!is_push) push_run_keys = push_run_unverified_bytes = 0;
+        if (!is_push) push_run_keys = push_run_unverified_bytes = push_run_unverified_keys = 0;
         // The caller counts an OP_FALSE OP_IF envelope whole, so what is inside it is left to the caller.
         if (has_multisig && !enveloped) {
             if (is_push) {
@@ -1122,11 +1128,23 @@ static size_t UnprovenPubkeyBytes(const CScript& script, const CScriptWitness* w
 
     if (has_multisig) odd_bytes += OddRunBytes(odd_run_bytes, odd_last_bytes, odd_last_is_digest, OP_INVALIDOPCODE);
 
+    return {pubkeys, provable, unverified_keys, unverified_bytes, odd_bytes};
+}
+
+static size_t UnprovenPubkeyBytes(const CScript& script, const CScriptWitness* witness, const VerifiedKeys* verified_keys, UnprovenPubkeys* unproven)
+{
+    /** Unproven pubkeys a script may carry before the rest are counted as data. Set so that ordinary
+     *  multisig, including wide federations, is charged nothing at all: the budget is per
+     *  transaction, so any per-input charge accumulates across inputs and would reject real spends. */
+    static constexpr size_t MAX_UNPROVEN_PUBKEYS{10};
+
+    const UnprovenPubkeys count{CountUnprovenPubkeys(script, witness, verified_keys)};
+    if (unproven) *unproven = count;
     // The static count uses the compressed size as the unit for every key, which holds for a key a
     // signature can check. An uncompressed key carries no more payload than a compressed one, since
     // only the x coordinate is free, so the compressed size is the unit. Odd pushes are data in full,
     // outside the allowance, and are added on top whichever count applies.
-    const size_t static_charge{(pubkeys < provable + MAX_UNPROVEN_PUBKEYS ? 0 : (pubkeys - provable - MAX_UNPROVEN_PUBKEYS) * CPubKey::COMPRESSED_SIZE) + odd_bytes};
+    const size_t static_charge{(count.pubkeys < count.provable + MAX_UNPROVEN_PUBKEYS ? 0 : (count.pubkeys - count.provable - MAX_UNPROVEN_PUBKEYS) * CPubKey::COMPRESSED_SIZE) + count.odd_bytes};
     if (!verified_keys) return static_charge;
 
     // What was seen to verify replaces what the script merely claims. Each guess can be fooled where
@@ -1138,11 +1156,53 @@ static size_t UnprovenPubkeyBytes(const CScript& script, const CScriptWitness* w
     // allowance is the same MAX_UNPROVEN_PUBKEYS compressed keys, so a run of 33 byte pushes costs
     // exactly what it did, and 65 byte or x-only pushes cost what they hold.
     static constexpr size_t UNPROVEN_ALLOWANCE{MAX_UNPROVEN_PUBKEYS * CPubKey::COMPRESSED_SIZE};
-    const size_t verified_charge{(unverified_bytes < UNPROVEN_ALLOWANCE ? 0 : unverified_bytes - UNPROVEN_ALLOWANCE) + odd_bytes};
+    const size_t verified_charge{(count.unverified_bytes < UNPROVEN_ALLOWANCE ? 0 : count.unverified_bytes - UNPROVEN_ALLOWANCE) + count.odd_bytes};
     return std::max(static_charge, verified_charge);
 }
 
-std::pair<size_t, size_t> CScript::DatacarrierBytes(const size_t remaining_outputs, const CScriptWitness* witness, const bool dead_branches, const VerifiedKeys* verified_keys, bool* reached_normal_return) const
+/**
+ * The to_local revocation leaf of an LND simple taproot channel, which commits the local delayed
+ * key by pushing and dropping it, so that a third party can read the key and sweep the anchor:
+ *
+ *     <local_delayedpubkey> OP_DROP <revocationkey> OP_CHECKSIG
+ *
+ * (lnd input/script_utils.go, TaprootLocalCommitRevokeScript). The drop rule reads that key as
+ * non-standard data and keeps the penalty spend of a revoked commitment out of the mempool. The
+ * key is still 32 bytes the spender chose, so for this exact leaf in a taproot script path spend
+ * the drop counts toward the -datacarriersize budget instead, like an OP_RETURN payload: the 34
+ * bytes the drop rule reads, push opcode, key and OP_DROP, as an OP_RETURN output counts its own
+ * opcodes (83 for an 80 byte payload). A node that accepts non-standard data carriers sees the
+ * same count as before, in the budgeted member. One such input fits the default 83 and a
+ * -datacarriersize of 42; a justice transaction has one per revoked commitment. Three, 102 bytes,
+ * are refused with txn-datacarrier-exceeded, and -datacarriersize=0 refuses the first. With
+ * -datacarrierfullcount=0 nothing checks the budget and the spend relays at any count.
+ * -datacarriercost weights the 34 bytes as data. A push of another size, a second push, anything
+ * before the leaf or after its OP_CHECKSIG, or the same script under P2WSH, where OP_CHECKSIG
+ * takes no 32 byte key, stay non-standard data as before.
+ */
+bool IsLnTaprootRevokeLeaf(const CScript& script, const CScriptWitness& witness)
+{
+    if (script.size() != 68 || script[0] != 32 || script[33] != OP_DROP || script[34] != 32 || script[67] != OP_CHECKSIG) {
+        return false;
+    }
+    // A script path spend puts the leaf under its control block, and under the annex if it has one.
+    // The prevout is not checked: IsWitnessStandard and consensus refuse a witness on any input
+    // that is not a witness program.
+    const auto& stack{witness.stack};
+    size_t top{stack.size()};
+    if (top >= 2 && !stack[top - 1].empty() && stack[top - 1][0] == ANNEX_TAG) --top;
+    if (top < 2) return false;
+    const auto& control{stack[top - 1]};
+    if (control.size() < TAPROOT_CONTROL_BASE_SIZE || control.size() > TAPROOT_CONTROL_MAX_SIZE ||
+        (control.size() - TAPROOT_CONTROL_BASE_SIZE) % TAPROOT_CONTROL_NODE_SIZE != 0 ||
+        (control[0] & TAPROOT_LEAF_MASK) != TAPROOT_LEAF_TAPSCRIPT) {
+        return false;
+    }
+    const auto& leaf{stack[top - 2]};
+    return std::equal(script.begin(), script.end(), leaf.begin(), leaf.end());
+}
+
+std::pair<size_t, size_t> CScript::DatacarrierBytes(const size_t remaining_outputs, const CScriptWitness* witness, const bool dead_branches, const VerifiedKeys* verified_keys, bool* reached_normal_return, UnprovenPubkeys* unproven) const
 {
     // Cleared here and set just before the normal return, so every early return below leaves it false.
     if (reached_normal_return) *reached_normal_return = false;
@@ -1158,6 +1218,10 @@ std::pair<size_t, size_t> CScript::DatacarrierBytes(const size_t remaining_outpu
 
     // Where a constant guard makes part of a conditional unreachable
     const DeadParts dead{dead_branches ? FindDeadParts(*this) : DeadParts{}};
+    // The one dropped push that counts toward the budget instead of as non-standard data: the key
+    // LND reveals in its revocation leaf
+    const bool ln_revoke_leaf{witness && IsLnTaprootRevokeLeaf(*this, *witness)};
+    size_t budgeted{0};
     // A span that began at a conditional counts its guard push too; one that began at OP_ELSE does not
     size_t span_guard{1};
     size_t counted{0};
@@ -1225,14 +1289,18 @@ std::pair<size_t, size_t> CScript::DatacarrierBytes(const size_t remaining_outpu
         } else if (is_push(opcode)) {
             if (!is_push(last_opcode)) data_began = opcode_it;  // only reset at the start of a push run
         } else if ((opcode == OP_DROP || opcode == OP_2DROP) && is_push(last_opcode)) {
-            counted += it - data_began;
+            if (ln_revoke_leaf) {
+                budgeted += it - data_began;
+            } else {
+                counted += it - data_began;
+            }
         }
     }
     if (reached_normal_return) *reached_normal_return = true;
-    return {UnprovenPubkeyBytes(*this, witness, verified_keys), counted};
+    return {UnprovenPubkeyBytes(*this, witness, verified_keys, unproven) + budgeted, counted};
 }
 
-std::pair<size_t, size_t> CScript::DatacarrierBytesReusing(const size_t remaining_outputs, const CScriptWitness* witness, const VerifiedKeys* verified_keys, const size_t counted) const
+std::pair<size_t, size_t> CScript::DatacarrierBytesReusing(const size_t remaining_outputs, const CScriptWitness* witness, const VerifiedKeys* verified_keys, const size_t first, const size_t counted, UnprovenPubkeys* unproven) const
 {
     // The same early returns as DatacarrierBytes, which the verified keys cannot change. The caller only
     // reuses counted for a script that reached DatacarrierBytes's normal return, so the dead-branch scan
@@ -1245,7 +1313,19 @@ std::pair<size_t, size_t> CScript::DatacarrierBytesReusing(const size_t remainin
             return {0, opnet_bytes};
         }
     }
-    return {UnprovenPubkeyBytes(*this, witness, verified_keys), counted};
+    // DatacarrierBytes's normal return adds one thing to .first besides the unproven-pubkey part: the 34
+    // bytes of LND's revocation leaf, which count toward the budget and which no key can change. The
+    // caller only comes here for a script that reached that return, so those bytes are carried over from
+    // the static count, whose .first is first. No other script has any, and the leaf's test begins with
+    // its size, one comparison for a script of any other size, so the static unproven-pubkey part is
+    // recomputed for the leaf alone. The static count ran on the same script and witness with no keys, so
+    // first is never below that part; if it were, carry nothing rather than wrap.
+    size_t key_free{0};
+    if (witness && IsLnTaprootRevokeLeaf(*this, *witness)) {
+        const size_t static_unproven{UnprovenPubkeyBytes(*this, witness, /*verified_keys=*/nullptr, /*unproven=*/nullptr)};
+        key_free = Assume(first >= static_unproven) ? first - static_unproven : 0;
+    }
+    return {UnprovenPubkeyBytes(*this, witness, verified_keys, unproven) + key_free, counted};
 }
 
 bool GetScriptOp(CScriptBase::const_iterator& pc, CScriptBase::const_iterator end, opcodetype& opcodeRet, std::vector<unsigned char>* pvchRet)

@@ -733,6 +733,9 @@ private:
          * when the datacarrier recount runs (the `recount` gate below); otherwise left empty and the script
          * execution cache is used as before. An input that verified no key has an empty set. */
         std::vector<VerifiedKeys> m_verified_keys;
+        /** The data carried in output hashes and keys, as PreChecks counted it (knots#389), for the recount
+         * after PolicyScriptChecks. One entry per output. */
+        std::vector<size_t> m_data_outputs;
         /** Per-input result of the pre-script static datacarrier count, so the post-script recount can
          *  reuse each input's dead-branch count and recompute only its unproven-pubkey part. */
         std::vector<DatacarrierInputCache> m_carrier_cache;
@@ -1073,12 +1076,37 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
         }
     }
 
+    // The input script checks below are the costliest a transaction can ask for before its fee is looked at.
+    // Their counts only add weight, so a fee under the min relay fee on the weight alone fails the min relay
+    // fee check further down whatever they find: refuse it first, so a free transaction cannot make them run.
+    if (ws.m_ptx->version != TRUC_VERSION || m_pool.m_opts.truc_policy != TRUCPolicy::Enforce) {
+        CAmount modified_fee{ws.m_base_fees};
+        double priority_delta{0};
+        m_pool.ApplyDeltas(tx.GetHash(), priority_delta, modified_fee);
+        const int64_t weight_vsize{GetVirtualTransactionSize(tx)};
+        if (modified_fee < m_pool.m_opts.min_relay_feerate.GetFee(weight_vsize) && !args.m_ignore_rejects.count(rejectmsg_lowfee_relay)) {
+            return state.Invalid(TxValidationResult::TX_MEMPOOL_POLICY, "min relay fee not met",
+                                 strprintf("%d < %d", modified_fee, m_pool.m_opts.min_relay_feerate.GetFee(weight_vsize)));
+        }
+    }
+
     if (m_pool.m_opts.require_standard && !AreInputsStandard(tx, m_view, m_pool.m_opts, "bad-txns-input-", reason, ignore_rejects)) {
         return state.Invalid(TxValidationResult::TX_INPUTS_NOT_STANDARD, reason);
     }
 
+    // Outputs whose hash or key is data, for the datacarrier checks and the extra weight, kept in the
+    // workspace for the recount after the scripts have run
+    std::vector<size_t>& data_outputs{ws.m_data_outputs};
+    data_outputs.assign(tx.vout.size(), 0);
+    if (::g_reject_fake_outputs && (m_pool.m_opts.datacarrier_fullcount || !m_pool.m_opts.accept_non_std_datacarrier || ::g_weight_per_data_byte > WITNESS_SCALE_FACTOR)) {
+        data_outputs = DataOutputBytes(tx, &m_view);
+    }
     if (m_pool.m_opts.datacarrier_fullcount || !m_pool.m_opts.accept_non_std_datacarrier) {
-        const auto dcb = DatacarrierBytes(tx, m_view, /*verified_keys=*/nullptr, &ws.m_carrier_cache);
+        // Stop counting once the transaction is certain to be refused for going past the limit. A transaction that
+        // also carries nonstandard bytes in a later input is then refused as exceeding rather than as nonstandard.
+        const bool refuse_exceeded{m_pool.m_opts.datacarrier_fullcount && !ignore_rejects.count("txn-datacarrier-exceeded")};
+        const size_t stop_above{refuse_exceeded ? m_pool.m_opts.max_datacarrier_bytes.value_or(0) : std::numeric_limits<size_t>::max()};
+        const auto dcb = DatacarrierBytes(tx, m_view, data_outputs, /*verified_keys=*/nullptr, &ws.m_carrier_cache, stop_above);
         if (dcb.second > 0 && !(m_pool.m_opts.accept_non_std_datacarrier || ignore_rejects.count("txn-datacarrier-nonstandard"))) {
             return state.Invalid(TxValidationResult::TX_NOT_STANDARD, "txn-datacarrier-nonstandard");
         }
@@ -1115,7 +1143,7 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     // Set entry_sequence to 0 when rejectmsg_zero_mempool_entry_seq is used; this allows txs from a block
     // reorg to be marked earlier than any child txs that were already in the mempool.
     const uint64_t entry_sequence = args.m_ignore_rejects.count(rejectmsg_zero_mempool_entry_seq) ? 0 : m_pool.GetSequence();
-    int32_t extra_weight = CalculateExtraTxWeight(*ptx, m_view, ::g_weight_per_data_byte);
+    int32_t extra_weight = CalculateExtraTxWeight(*ptx, m_view, ::g_weight_per_data_byte, data_outputs, ::g_weight_per_scriptsig_byte);
     if (!m_subpackage.m_changeset) {
         m_subpackage.m_changeset = m_pool.GetChangeSet();
     }
@@ -1592,8 +1620,9 @@ bool MemPoolAccept::PolicyScriptChecks(const ATMPArgs& args, Workspace& ws)
     // Recording keeps CheckInputScripts out of the script execution cache, so every input ran and has
     // its set, and an input that verified no key is recounted with an empty one. Only a result without
     // one set per input would be no observation, and the static count would stand.
-    if (recount && ws.m_verified_keys.size() == tx.vin.size()) {
-        const auto dcb = DatacarrierBytes(tx, m_view, &ws.m_verified_keys, &ws.m_carrier_cache);
+    // The outputs count as PreChecks counted them, so the data in output hashes and keys still adds up.
+    if (recount && ws.m_verified_keys.size() == tx.vin.size() && ws.m_data_outputs.size() == tx.vout.size()) {
+        const auto dcb = DatacarrierBytes(tx, m_view, ws.m_data_outputs, &ws.m_verified_keys, &ws.m_carrier_cache);
         if (dcb.first + dcb.second > m_pool.m_opts.max_datacarrier_bytes.value_or(0)) {
             return state.Invalid(TxValidationResult::TX_NOT_STANDARD, "txn-datacarrier-exceeded");
         }
@@ -2494,6 +2523,83 @@ void Chainstate::CheckForkWarningConditions()
     } else {
         m_chainman.GetNotifications().warningUnset(kernel::Warning::LARGE_WORK_INVALID_CHAIN);
     }
+}
+
+void Chainstate::CheckStuckOnInvalidBlock(const CBlockIndex* rejected)
+{
+    AssertLockHeld(cs_main);
+
+    if (this->GetRole() == ChainstateRole::BACKGROUND) return;
+    CBlockIndex* tip{m_chain.Tip()};
+    if (tip == nullptr) return;
+
+    // Walk from the rejected header down to the lowest block marked invalid on
+    // that branch. Only a block that builds directly on the tip holds the
+    // chain back; any other invalid branch is simply not followed.
+    const CBlockIndex* culprit{rejected};
+    if (culprit == nullptr) {
+        // No header to start from (startup): look for a failed child of the
+        // tip. m_best_invalid can sit on another, higher-work branch, and
+        // blocks rejected in AcceptBlock never reach it.
+        for (const auto& [_, index] : m_blockman.m_block_index) {
+            if (index.pprev == tip && (index.nStatus & BLOCK_FAILED_MASK)) {
+                culprit = &index;
+                break;
+            }
+        }
+    }
+    while (culprit && culprit->pprev && (culprit->pprev->nStatus & BLOCK_FAILED_MASK)) {
+        culprit = culprit->pprev;
+    }
+    if (culprit == nullptr || culprit->pprev != tip) return;
+
+    const uint256 hash{culprit->GetBlockHash()};
+    if (hash == m_stuck_on_invalid_block) return;
+    m_stuck_on_invalid_block = hash;
+
+    const int height{culprit->nHeight};
+    bilingual_str warning;
+    CBlock block;
+    // An invalid block on a recent tip is ordinary (a soft fork, a broken
+    // miner); a valid sibling normally follows within minutes. Only a tip
+    // older than -maxtipage means the node is actually held back.
+    const bool tip_is_old{tip->Time() < Now<NodeSeconds>() - m_chainman.m_options.max_tip_age};
+    if (!(culprit->nStatus & BLOCK_HAVE_DATA) || !m_blockman.ReadBlock(block, *culprit)) {
+        if (!tip_is_old) {
+            LogInfo("Block %s at height %d is marked invalid and its data is not available\n", hash.ToString(), height);
+            m_stuck_on_invalid_block.SetNull();
+            return;
+        }
+        LogWarning("Block %s at height %d is marked invalid, so this node cannot advance past height %d, and its data is not available to check it again\n",
+                   hash.ToString(), height, tip->nHeight);
+        warning = strprintf(_("Warning: block %s at height %d is marked invalid; this node cannot advance past height %d."),
+                            hash.ToString(), height, tip->nHeight);
+    } else {
+        // The mark is only the cached outcome of an earlier run. Run every
+        // check again on a throwaway view under the rules this version
+        // enforces, and report what they say.
+        BlockValidationState state;
+        if (TestBlockValidity(state, m_chainman.GetParams(), *this, block, tip, /*fCheckPOW=*/true, /*fCheckMerkleRoot=*/true)) {
+            LogWarning("Block %s at height %d is marked invalid but passes validation under the current rules, so this node cannot advance past height %d. If the block should be accepted, run: bitcoin-cli reconsiderblock %s\n",
+                       hash.ToString(), height, tip->nHeight, hash.ToString());
+            warning = strprintf(_("Warning: block %s at height %d is marked invalid but passes validation; this node cannot advance past height %d. If the block should be accepted, run reconsiderblock %s."),
+                                hash.ToString(), height, tip->nHeight, hash.ToString());
+        } else if (!tip_is_old) {
+            LogInfo("Block %s at height %d is marked invalid and fails validation again (%s)\n",
+                    hash.ToString(), height, state.ToString());
+            m_stuck_on_invalid_block.SetNull();
+            return;
+        } else {
+            // A pruned node cannot use -reindex-chainstate; its only rebuild is -reindex, which downloads the chain again
+            const char* rebuild_advice{m_blockman.IsPruneMode() ? "-reindex rebuilds it (a pruned node downloads the chain again)" : "-reindex-chainstate rebuilds it"};
+            LogWarning("Block %s at height %d is marked invalid and fails validation again (%s), so this node cannot advance past height %d. If the block is known to be valid, the chain state may be damaged; %s\n",
+                       hash.ToString(), height, state.ToString(), tip->nHeight, rebuild_advice);
+            warning = strprintf(_("Warning: block %s at height %d is marked invalid and fails validation again (%s); this node cannot advance past height %d."),
+                                hash.ToString(), height, state.ToString(), tip->nHeight);
+        }
+    }
+    m_chainman.GetNotifications().warningSet(kernel::Warning::STUCK_ON_INVALID_BLOCK, warning);
+    m_stuck_on_invalid_block_warned = true;
 }
 
 // Called both upon regular invalid block discovery *and* InvalidateBlock
@@ -3535,6 +3641,13 @@ void Chainstate::UpdateTip(const CBlockIndex* pindexNew)
 {
     AssertLockHeld(::cs_main);
     const auto& coins_tip = this->CoinsTip();
+
+    if (m_stuck_on_invalid_block_warned) {
+        // The tip moved, so whatever held it back was reconsidered or left behind.
+        m_chainman.GetNotifications().warningUnset(kernel::Warning::STUCK_ON_INVALID_BLOCK);
+        m_stuck_on_invalid_block_warned = false;
+        m_stuck_on_invalid_block.SetNull();
+    }
 
     // The remainder of the function isn't relevant if we are not acting on
     // the active chainstate, so return if need be.

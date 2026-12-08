@@ -66,6 +66,7 @@
 #include <policy/fees.h>
 #include <policy/fees_args.h>
 #include <policy/policy.h>
+#include <policy/scriptshape.h>
 #include <policy/settings.h>
 #include <protocol.h>
 #include <rpc/blockchain.h>
@@ -727,7 +728,10 @@ void SetupServerArgs(ArgsManager& argsman, bool can_listen_ipc)
     argsman.AddArg("-datacarrier", strprintf("Relay and mine data carrier transactions (default: %u)", DEFAULT_ACCEPT_DATACARRIER), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
     argsman.AddArg("-datacarriercost", strprintf("Treat extra data in transactions as at least N vbytes per actual byte (default: %s)", DEFAULT_WEIGHT_PER_DATA_BYTE / 4.0), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
     argsman.AddArg("-rejectdeadbranches", strprintf("Count data in a conditional branch that a pushed constant makes unreachable as data carrier bytes; the OP_FALSE OP_IF envelope is counted either way (default: %u)", DEFAULT_REJECT_DEAD_BRANCHES), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
+    argsman.AddArg("-rejectunprovenkeys", strprintf("Add up the multisig keys each input's script leaves unproven beyond %u, and count those past %u in a transaction as data carrier bytes, 33 per key; the keys a script leaves unproven beyond 10 are counted either way (default: %u)", UNPROVEN_KEYS_PER_SCRIPT, MAX_UNPROVEN_KEYS_PER_TX, DEFAULT_REJECT_UNPROVEN_KEYS), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
+    argsman.AddArg("-coinblocksvsizediscount", strprintf("Discount vsize for transactions with high coinblocks (default: %u)", DEFAULT_COINBLOCKS_VSIZE_DISCOUNT), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
     argsman.AddArg("-datacarrierfullcount", strprintf("Apply datacarriersize limit to all known datacarrier methods (default: %u)", DEFAULT_DATACARRIER_FULLCOUNT), ArgsManager::ALLOW_ANY | (DEFAULT_DATACARRIER_FULLCOUNT ? uint32_t{ArgsManager::DEBUG_ONLY} : 0), OptionsCategory::NODE_RELAY);
+    argsman.AddArg("-rejectfakeoutputs", strprintf("Count outputs whose hash or key is data as data carrier bytes (default: %u)", DEFAULT_REJECT_FAKE_OUTPUTS), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
     argsman.AddArg("-datacarriersize",
                    strprintf("Maximum size of data in data carrier transactions we relay and mine, in bytes (maximum %s, default: %u)",
                              MAX_OUTPUT_DATA_SIZE,
@@ -740,7 +744,7 @@ void SetupServerArgs(ArgsManager& argsman, bool can_listen_ipc)
                    ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
     argsman.AddArg("-mempoolfullrbf", strprintf("Accept transaction replace-by-fee without requiring replaceability signaling (default: %u)", (DEFAULT_MEMPOOL_RBF_POLICY == RBFPolicy::Always)), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
     argsman.AddArg("-mempoolreplacement", strprintf("Set to 0 to disable RBF entirely, \"fee,optin\" to honour RBF opt-out signal, or \"fee,-optin\" to always RBF aka full RBF (default: %s)", "fee,-optin"), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
-    argsman.AddArg("-mempooltruc", strprintf("Behaviour for transactions requesting TRUC limits: \"reject\" the transactions entirely, \"accept\" them just like any other, or \"enforce\" to impose their requested restrictions (default: %s)", "accept"), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
+    argsman.AddArg("-mempooltruc", strprintf("Behaviour for transactions requesting TRUC limits: \"reject\" the transactions entirely, \"accept\" them just like any other, or \"enforce\" to impose their requested restrictions (default: %s)", "enforce"), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
     argsman.AddArg("-permitbareanchor",
                    strprintf("Relay transactions that only have ephemeral anchor outputs (default: %u)", DEFAULT_PERMITBAREANCHOR),
                    ArgsManager::ALLOW_ANY,
@@ -769,10 +773,13 @@ void SetupServerArgs(ArgsManager& argsman, bool can_listen_ipc)
     argsman.AddArg("-minrelaytxfee=<amt>", strprintf("Fees (in %s/kvB) smaller than this are considered zero fee for relaying, mining and transaction creation (default: %s)",
         CURRENCY_UNIT, FormatMoney(DEFAULT_MIN_RELAY_TX_FEE)), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
     argsman.AddArg("-rejectparasites", strprintf("Refuse to relay or mine parasitic overlay protocols (default: %u)", DEFAULT_REJECT_PARASITES), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
+    argsman.AddArg("-rejectunknowninputscripts", strprintf("Refuse to relay or mine transactions whose input scripts are not a known shape (sane miniscript, a known contract template such as Lightning, swaps, Ark or Liquid, or one of those behind a timelock or hash check), and count the unproven keys and hashes of known shapes past -unprovenfieldallowance as datacarrier bytes (default: %u)", DEFAULT_REJECT_UNKNOWN_SCRIPTS), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
+    argsman.AddArg("-unprovenfieldallowance", strprintf("With -rejectunknowninputscripts, keys and hashes per known input script shape that no witness item proves before the rest counts as datacarrier bytes (default: %u)", scriptshape::DEFAULT_UNPROVEN_FIELD_ALLOWANCE), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
     argsman.AddArg("-rejecttokens",
                    strprintf("Refuse to relay or mine transactions involving non-bitcoin tokens (default: %u)",
                              DEFAULT_REJECT_TOKENS),
                    ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
+    argsman.AddArg("-scriptsigcost", strprintf("Treat scriptSig data in non-witness inputs as N vbytes per actual byte; 0.25 extends the witness discount to them (default: %s)", DEFAULT_WEIGHT_PER_SCRIPTSIG_BYTE / 4.0), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
     argsman.AddArg("-subdustfeepenalty",
                    strprintf("Reduce effective fee by the dust threshold for each sub-dust output, making dust-creating transactions require higher fees (default: %u)",
                              DEFAULT_SUBDUSTFEEPENALTY),
@@ -877,16 +884,19 @@ void InitParameterInteraction(ArgsManager& args)
         args.SoftSetArg("-permitbaremultisig", "1");
         args.SoftSetArg("-rejectparasites", "0");
         args.SoftSetArg("-rejecttokens", "0");
+        args.SoftSetArg("-rejectfakeoutputs", "0");
+        args.SoftSetArg("-rejectunknowninputscripts", "0");
         args.SoftSetArg("-subdustfeepenalty", "0");
         args.SoftSetArg("-datacarriercost", "0.25");
         args.SoftSetArg("-datacarrierfullcount", "0");
         args.SoftSetArg("-rejectdeadbranches", "0");
+        args.SoftSetArg("-rejectunprovenkeys", "0");
         args.SoftSetArg("-maxtxlegacysigops", strprintf("%s", std::numeric_limits<unsigned int>::max()));
         args.SoftSetArg("-maxscriptsize", strprintf("%s", std::numeric_limits<unsigned int>::max()));
-        args.SoftSetArg("-mempooltruc", "enforce");
         args.SoftSetArg("-permitephemeral", "anchor,send,dust");
         args.SoftSetArg("-spkreuse", "allow");
         args.SoftSetArg("-blockprioritysize", "0");
+        args.SoftSetArg("-coinblocksvsizediscount", "0");
         args.SoftSetArg("-blockmaxsize", "4000000");
         args.SoftSetArg("-blockmaxweight", "4000000");
     }
@@ -1221,13 +1231,27 @@ bool AppInitParameterInteraction(const ArgsManager& args)
     if (auto parsed = args.GetFixedPointArg("-datacarriercost", 2)) {
         g_weight_per_data_byte = ((*parsed * WITNESS_SCALE_FACTOR) + 99) / 100;
     }
+    if (auto parsed = args.GetFixedPointArg("-scriptsigcost", 2)) {
+        if (*parsed < 0) {
+            return InitError(strprintf(_("Specified -scriptsigcost (%s) cannot be negative"), args.GetArg("-scriptsigcost", "")));
+        }
+        g_weight_per_scriptsig_byte = ((*parsed * WITNESS_SCALE_FACTOR) + 99) / 100;
+    }
     g_reject_bpub = args.GetBoolArg("-rejectbpub", DEFAULT_REJECT_BPUB);
+    g_reject_fake_outputs = args.GetBoolArg("-rejectfakeoutputs", DEFAULT_REJECT_FAKE_OUTPUTS);
 
     if (auto err = args.AssignIntArgToVar("maxscriptsize", g_script_size_policy_limit); !err) {
         return InitError(util::ErrorString(err));
     }
+    g_reject_unknown_scripts = args.GetBoolArg("-rejectunknowninputscripts", DEFAULT_REJECT_UNKNOWN_SCRIPTS);
+    if (auto err = args.AssignIntArgToVar("unprovenfieldallowance", g_unproven_field_allowance); !err) {
+        return InitError(util::ErrorString(err));
+    }
+
+    g_coinblocks_vsize_discount = args.GetBoolArg("-coinblocksvsizediscount", DEFAULT_COINBLOCKS_VSIZE_DISCOUNT);
 
     g_reject_dead_branches = args.GetBoolArg("-rejectdeadbranches", g_reject_dead_branches);
+    g_reject_unproven_keys = args.GetBoolArg("-rejectunprovenkeys", g_reject_unproven_keys);
 
     if (auto err = args.AssignIntArgToVar("bytespersigop", nBytesPerSigOp); !err) {
         return InitError(util::ErrorString(err));
@@ -1597,6 +1621,10 @@ static ChainstateLoadResult InitAndLoadChainstate(
         std::tie(status, error) = catch_exceptions([&] { return VerifyLoadedChainstate(chainman, options); });
         if (status == node::ChainstateLoadStatus::SUCCESS) {
             LogInfo("Block index and chainstate loaded");
+            // A block marked invalid that builds on the tip would hold this
+            // node here for good; say so now rather than after a headers sync
+            // that goes nowhere.
+            WITH_LOCK(::cs_main, chainman.ActiveChainstate().CheckStuckOnInvalidBlock());
         }
     }
     return {status, error};

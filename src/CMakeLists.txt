@@ -180,6 +180,7 @@ add_library(bitcoin_common STATIC EXCLUDE_FROM_ALL
   policy/coin_age_priority.cpp
   policy/feerate.cpp
   policy/policy.cpp
+  policy/scriptshape.cpp
   pow.cpp
   protocol.cpp
   psbt.cpp
@@ -190,6 +191,7 @@ add_library(bitcoin_common STATIC EXCLUDE_FROM_ALL
   script/descriptor.cpp
   script/miniscript.cpp
   script/parsing.cpp
+  script/policy.cpp
   script/sign.cpp
   script/signingprovider.cpp
   script/solver.cpp
@@ -284,6 +286,7 @@ add_library(bitcoin_node STATIC EXCLUDE_FROM_ALL
   node/mempool_persist_args.cpp
   node/miner.cpp
   node/mini_miner.cpp
+  node/policy_settings.cpp
   node/peerman_args.cpp
   node/psbt.cpp
   node/timeoffsets.cpp
@@ -312,6 +315,7 @@ add_library(bitcoin_node STATIC EXCLUDE_FROM_ALL
   rpc/rawtransaction.cpp
   rpc/server.cpp
   rpc/server_util.cpp
+  rpc/settings.cpp
   rpc/signmessage.cpp
   rpc/txoutproof.cpp
   script/sigcache.cpp
