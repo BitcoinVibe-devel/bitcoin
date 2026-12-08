@@ -33,7 +33,7 @@ static constexpr int DEFAULT_MINRELAYMATURITY{0};
 /** Default for -mempoolreplacement; must update docs in init.cpp manually */
 static constexpr RBFPolicy DEFAULT_MEMPOOL_RBF_POLICY{RBFPolicy::Always};
 /** Default for -mempooltruc; must update docs in init.cpp manually */
-static constexpr TRUCPolicy DEFAULT_MEMPOOL_TRUC_POLICY{TRUCPolicy::Accept};
+static constexpr TRUCPolicy DEFAULT_MEMPOOL_TRUC_POLICY{TRUCPolicy::Enforce};
 /** Whether to fall back to legacy V1 serialization when writing mempool.dat */
 static constexpr bool DEFAULT_PERSIST_V1_DAT{false};
 /** Default for -acceptnonstddatacarrier */
@@ -91,6 +91,7 @@ struct MemPoolOptions {
     bool require_standard{true};
     bool acceptunknownwitness{DEFAULT_ACCEPTUNKNOWNWITNESS};
     RBFPolicy rbf_policy{DEFAULT_MEMPOOL_RBF_POLICY};
+    bool rbf_feerate_mode{false};
     TRUCPolicy truc_policy{DEFAULT_MEMPOOL_TRUC_POLICY};
     bool permitephemeral_anchor{DEFAULT_PERMITEPHEMERAL_ANCHOR};
     bool permitephemeral_send{DEFAULT_PERMITEPHEMERAL_SEND};
