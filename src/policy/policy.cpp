@@ -7,6 +7,9 @@
 
 #include <policy/policy.h>
 
+#include <logging.h>
+#include <policy/scriptshape.h>
+
 #include <coins.h>
 #include <consensus/amount.h>
 #include <consensus/consensus.h>
@@ -29,13 +32,18 @@
 #include <array>
 #include <cstddef>
 #include <limits>
+#include <map>
+#include <numeric>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 unsigned int g_script_size_policy_limit{DEFAULT_SCRIPT_SIZE_POLICY_LIMIT};
 bool g_reject_dead_branches{DEFAULT_REJECT_DEAD_BRANCHES};
+bool g_reject_unknown_scripts{DEFAULT_REJECT_UNKNOWN_SCRIPTS};
+unsigned int g_unproven_field_allowance{scriptshape::DEFAULT_UNPROVEN_FIELD_ALLOWANCE};
 
 CAmount GetDustThreshold(const CTxOut& txout, const CFeeRate& dustRelayFeeIn)
 {
@@ -418,9 +426,46 @@ bool AreInputsStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs,
             if (subscript.GetSigOpCount(true) > MAX_P2SH_SIGOPS) {
                 MaybeReject("scriptcheck-sigops");
             }
+            // Known-shape check for legacy P2SH; witness programs are checked in IsWitnessStandard
+            int wver{0};
+            std::vector<unsigned char> wprog;
+            // Off, this check only logs: skip the analysis unless someone reads the log.
+            const bool check_shape{g_reject_unknown_scripts || LogAcceptCategory(BCLog::MEMPOOL, BCLog::Level::Debug)};
+            if (check_shape && !subscript.IsWitnessProgram(wver, wprog)) {
+                const scriptshape::Analysis shape{scriptshape::Analyze(subscript, scriptshape::Kind::P2SH, {stack.begin(), stack.end() - 1}, g_unproven_field_allowance)};
+                if (!shape.known) {
+                    if (g_reject_unknown_scripts) {
+                        MaybeReject(scriptshape::REJECT_UNKNOWN);
+                    } else {
+                        LogDebug(BCLog::MEMPOOL, "unknown P2SH redeem script shape in %s:%u: %s\n", tx.GetHash().ToString(), i, HexStr(subscript));
+                    }
+                } else if (!shape.items_typed && g_reject_unknown_scripts) {
+                    MaybeReject(scriptshape::REJECT_ITEM_TYPE);
+                }
+            }
         }
     }
 
+    return true;
+}
+
+/** The known-shape and witness-typing checks for one witness input; `kind` says which script the caller established. */
+static bool CheckScriptShape(const CTransaction& tx, unsigned int i, const CScript& prev_spk, scriptshape::Kind kind, const std::string& reason_prefix, std::string& out_reason, const ignore_rejects_type& ignore_rejects)
+{
+    // Off, this check only logs: skip the analysis unless someone reads the log.
+    if (!g_reject_unknown_scripts && !LogAcceptCategory(BCLog::MEMPOOL, BCLog::Level::Debug)) return true;
+    const auto revealed{scriptshape::RevealedScript(prev_spk, tx.vin[i])};
+    if (!revealed || revealed->kind != kind) return true;
+    const scriptshape::Analysis shape{scriptshape::Analyze(revealed->script, revealed->kind, revealed->items, g_unproven_field_allowance)};
+    if (!shape.known) {
+        if (g_reject_unknown_scripts) {
+            MaybeReject(scriptshape::REJECT_UNKNOWN);
+        } else {
+            LogDebug(BCLog::MEMPOOL, "unknown %s script shape in %s:%u: %s\n", kind == scriptshape::Kind::TAPSCRIPT ? "tapscript" : "P2WSH", tx.GetHash().ToString(), i, HexStr(revealed->script));
+        }
+    } else if (!shape.items_typed && g_reject_unknown_scripts) {
+        MaybeReject(scriptshape::REJECT_ITEM_TYPE);
+    }
     return true;
 }
 
@@ -491,6 +536,7 @@ bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs,
                 if (tx.vin[i].scriptWitness.stack[j].size() > MAX_STANDARD_P2WSH_STACK_ITEM_SIZE)
                     MaybeReject("stackitem-size");
             }
+            if (!CheckScriptShape(tx, i, prev.scriptPubKey, scriptshape::Kind::P2WSH, reason_prefix, out_reason, ignore_rejects)) return false;
         }
 
         // Check policy limits for Taproot spends:
@@ -524,6 +570,7 @@ bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs,
                             }
                         }
                     }
+                    if (!CheckScriptShape(tx, i, prev.scriptPubKey, scriptshape::Kind::TAPSCRIPT, reason_prefix, out_reason, ignore_rejects)) return false;
                 }
             } else if (stack.size() == 1) {
                 // Key path spend (1 stack element after removing optional annex)
@@ -646,7 +693,169 @@ static bool FollowDeadBranches(const CTxIn& txin)
     return ::g_reject_dead_branches && GetSerializeSize(txin.scriptWitness.stack) <= g_script_size_policy_limit;
 }
 
-std::pair<size_t, size_t> DatacarrierBytes(const CTransaction& tx, const CCoinsViewCache& view, const std::vector<VerifiedKeys>* verified_keys, std::vector<DatacarrierInputCache>* input_cache)
+namespace {
+
+/** The hash or x-only key of a single-hash output type; empty for any other script. */
+std::vector<unsigned char> OutputProgram(const CScript& script, TxoutType& type)
+{
+    std::vector<std::vector<unsigned char>> solutions;
+    type = Solver(script, solutions);
+    switch (type) {
+    case TxoutType::PUBKEYHASH:
+    case TxoutType::SCRIPTHASH:
+    case TxoutType::WITNESS_V0_KEYHASH:
+    case TxoutType::WITNESS_V0_SCRIPTHASH:
+    case TxoutType::WITNESS_V1_TAPROOT:
+        return solutions[0];
+    default:
+        return {};
+    }
+}
+
+/**
+ * A hash or x-only key is uniformly random. One byte value turning up
+ * DATA_OUTPUT_BYTE_MULTIPLICITY times has probability 1.3e-10 in 32 random
+ * bytes and 1.7e-12 in 20; a run of DATA_OUTPUT_BYTE_RUN identical bytes
+ * 2.5e-11 and 1.4e-11. Length prefixes, headers, padding and plain text all
+ * trip one or the other. The all-zero hash is the conventional burn address
+ * and carries no payload, so it is left alone.
+ */
+bool ProgramLooksLikeData(const std::vector<unsigned char>& program)
+{
+    if (std::all_of(program.begin(), program.end(), [](unsigned char b) { return b == 0; })) return false;
+    // A vanity prefix such as 1111111 or bc1qqqqqqq is leading zero bytes, each one
+    // 256 times the work to grind, so up to DATA_OUTPUT_VANITY_ZEROS are skipped (2^56
+    // tries on average). A longer run is judged in full: chosen data such as a small
+    // number padded with zeros starts that way too.
+    auto start{std::find_if(program.begin(), program.end(), [](unsigned char b) { return b != 0; })};
+    if (size_t(start - program.begin()) > DATA_OUTPUT_VANITY_ZEROS) start = program.begin();
+    unsigned int counts[256]{};
+    unsigned int run{0};
+    unsigned char last{0};
+    for (auto it{start}; it != program.end(); ++it) {
+        const unsigned char b{*it};
+        if (++counts[b] >= DATA_OUTPUT_BYTE_MULTIPLICITY) return true;
+        run = (run && b == last) ? run + 1 : 1;
+        if (run >= DATA_OUTPUT_BYTE_RUN) return true;
+        last = b;
+    }
+    return false;
+}
+
+} // namespace
+
+std::vector<size_t> DataOutputBytes(const CTransaction& tx, const CCoinsViewCache* view)
+{
+    const size_t n{tx.vout.size()};
+    // Outputs that pay the script of a coin this transaction spends, such as change
+    // back to a vanity address; looked up by script without copying any
+    std::vector<bool> spent(n, false);
+    if (view && n) {
+        std::vector<size_t> by_script(n);
+        std::iota(by_script.begin(), by_script.end(), 0);
+        const auto script_order = [&tx](size_t a, size_t b) { return tx.vout[a].scriptPubKey < tx.vout[b].scriptPubKey; };
+        std::sort(by_script.begin(), by_script.end(), script_order);
+        for (const CTxIn& txin : tx.vin) {
+            const Coin& coin{view->AccessCoin(txin.prevout)};
+            if (coin.IsSpent()) continue;
+            const CScript& script{coin.out.scriptPubKey};
+            auto it{std::lower_bound(by_script.begin(), by_script.end(), script, [&tx](size_t a, const CScript& s) { return tx.vout[a].scriptPubKey < s; })};
+            // The outputs paying one script sit together and are marked together, so
+            // a script already seen is skipped: each output is visited at most once
+            if (it == by_script.end() || spent[*it]) continue;
+            for (; it != by_script.end() && tx.vout[*it].scriptPubKey == script; ++it) spent[*it] = true;
+        }
+    }
+    std::vector<size_t> program_size(n, 0);
+    std::vector<TxoutType> types(n, TxoutType::NONSTANDARD);
+    std::vector<bool> in_run(n, false);
+    std::vector<bool> data(n, false);
+    std::vector<bool> covered(n, false);
+    std::map<CAmount, std::set<std::vector<unsigned char>>> run_programs;
+    std::vector<bool> small(n, false);
+    std::set<std::vector<unsigned char>> small_programs;
+    unsigned int curve_checks{0};
+
+    for (size_t i{0}; i < n; ++i) {
+        const CTxOut& txout{tx.vout[i]};
+        if (covered[i]) continue;
+        if (const size_t olga_bytes{txout.scriptPubKey.IsOLGA(n - i)}; olga_bytes) {
+            // The OLGA detector counts this header and its chunks already
+            const size_t olga_outputs{olga_bytes / (WITNESS_V0_SCRIPTHASH_SIZE + /* script length */ 1 + /* amount */ 8)};
+            for (size_t j{i}; j < std::min(n, i + olga_outputs); ++j) covered[j] = true;
+            continue;
+        }
+        const auto program{OutputProgram(txout.scriptPubKey, types[i])};
+        if (program.empty()) continue;
+        program_size[i] = program.size();
+        if (spent[i]) {
+            // A real hash or key, whatever it looks like
+        } else if (ProgramLooksLikeData(program)) {
+            data[i] = true;
+        } else if (types[i] == TxoutType::WITNESS_V1_TAPROOT && curve_checks < DATA_OUTPUT_CURVE_CHECKS) {
+            // Not a point on the curve: nobody can ever spend this. The check
+            // costs a field square root, so only the first
+            // DATA_OUTPUT_CURVE_CHECKS taproot outputs get it. A whitened
+            // chunk is off the curve half the time, so a payload among them
+            // trips this and the sibling rule marks the rest of its chunks.
+            ++curve_checks;
+            if (!XOnlyPubKey{program}.IsFullyValid()) data[i] = true;
+        }
+        if (types[i] == TxoutType::WITNESS_V0_SCRIPTHASH && txout.nValue <= DATA_OUTPUT_RUN_MAX_VALUE) {
+            in_run[i] = true;
+            run_programs[txout.nValue].insert(program);
+        }
+        if ((types[i] == TxoutType::WITNESS_V0_SCRIPTHASH || types[i] == TxoutType::SCRIPTHASH) && txout.nValue <= DATA_OUTPUT_SMALL_MAX_VALUE) {
+            small[i] = true;
+            small_programs.insert(program);
+        }
+    }
+
+    // A payload is spread over several outputs, and its other chunks may be
+    // whitened, so anything caught marks its siblings of the same type and
+    // value. Separately, DATA_OUTPUT_DUST_RUN or more distinct P2WSH outputs
+    // sharing one value of at most DATA_OUTPUT_RUN_MAX_VALUE are data on their
+    // own: encoders pay every chunk the same, and padding repeats one script.
+    // A Lightning commitment has no P2WSH output that small but its 330-sat
+    // anchors, two at most: BOLT 2 keeps the dust limit at 354 sat or more
+    // and BOLT 3 trims balance and HTLC outputs below it, while HTLCs can
+    // share one amount, so the run stops below 354. Taproot is left to the
+    // curve check, since a run of small taproot outputs is ordinals postage,
+    // not a payload. Whitened chunks at distinct values, above
+    // DATA_OUTPUT_RUN_MAX_VALUE or in 20-byte outputs are not caught by it,
+    // since only their layout would mark them as data.
+    //
+    // Whatever the values, DATA_OUTPUT_SMALL_RUN or more distinct P2WSH or
+    // P2SH scripts paid at most DATA_OUTPUT_SMALL_MAX_VALUE each are data, so
+    // stepping each output's value by a sat does not help. That is a BPUB
+    // funding: hundreds of small outputs whose scripts the spend reveals as
+    // multisig keys carrying a file, through P2WSH or P2SH-P2WSH alike.
+    // Lightning gets there only with more than 100 HTLCs that small open on
+    // one channel: two nodes at the defaults of LDK (50 HTLCs accepted from
+    // the peer), CLN or Eclair (30) put at most 104 P2WSH outputs on a
+    // commitment, counting anchors, to_local and to_remote. LND accepts 483
+    // from its peer by default, the most BOLT 2 allows, so a channel with
+    // LND can. A funding split into transactions of fewer outputs, or
+    // paying each output more than DATA_OUTPUT_SMALL_MAX_VALUE, is not
+    // caught.
+    std::set<std::pair<TxoutType, CAmount>> data_groups;
+    for (size_t i{0}; i < n; ++i) {
+        if (data[i]) data_groups.emplace(types[i], tx.vout[i].nValue);
+    }
+    const bool small_run{small_programs.size() >= DATA_OUTPUT_SMALL_RUN};
+    std::vector<size_t> ret(n, 0);
+    for (size_t i{0}; i < n; ++i) {
+        if (!program_size[i] || spent[i]) continue;
+        const bool sibling{data_groups.count({types[i], tx.vout[i].nValue}) > 0};
+        const bool dust_run{in_run[i] && run_programs[tx.vout[i].nValue].size() >= DATA_OUTPUT_DUST_RUN};
+        if (data[i] || sibling || dust_run || (small[i] && small_run)) {
+            ret[i] = program_size[i] + /* script length */ 1 + /* amount */ 8;
+        }
+    }
+    return ret;
+}
+
+std::pair<size_t, size_t> DatacarrierBytes(const CTransaction& tx, const CCoinsViewCache& view, const std::vector<size_t>& data_outputs, const std::vector<VerifiedKeys>* verified_keys, std::vector<DatacarrierInputCache>* input_cache, size_t stop_above)
 {
     std::pair<size_t, size_t> ret{0, 0};
     // A set per input or none at all. A partial one is not an observation.
@@ -695,32 +904,39 @@ std::pair<size_t, size_t> DatacarrierBytes(const CTransaction& tx, const CCoinsV
         } else {
             dcb = script.DatacarrierBytes(0, &txin.scriptWitness, FollowDeadBranches(txin), input_keys);
         }
-        ret.first += dcb.first;
+        // The script-level count and the field budget both price what no signature proves: charge an input the
+        // stricter of the two, never the sum.
+        ret.first += std::max(dcb.first, scriptshape::FieldBudgetBytes(utxo.scriptPubKey, txin, input_keys));
         ret.second += dcb.second;
+        // The rest can only add, and each input can cost a full script analysis.
+        if (ret.first + ret.second > stop_above) return ret;
     }
     if (::g_reject_bpub) ret.second += BPUBBytes(tx);
     for (size_t i{tx.vout.size()}; i; ) {
         const CTxOut& txout = tx.vout[--i];
         const auto dcb = txout.scriptPubKey.DatacarrierBytes(tx.vout.size() - i);
         ret.first += dcb.first;
-        ret.second += dcb.second;
+        // An OLGA header counts its whole payload, so keep the larger figure
+        ret.second += std::max(dcb.second, data_outputs[i]);
     }
 
     return ret;
 }
 
-int32_t CalculateExtraTxWeight(const CTransaction& tx, const CCoinsViewCache& view, const unsigned int weight_per_data_byte)
+template <typename SpentScript>
+static int32_t ExtraTxWeight(const CTransaction& tx, SpentScript spent_script, const unsigned int weight_per_data_byte, const std::vector<size_t>& data_outputs)
 {
     int64_t mod_weight{0};
 
     // Add in any extra weight for data bytes
     if (weight_per_data_byte > 1) {
-        for (const CTxIn& txin : tx.vin) {
-            const CTxOut &utxo = view.AccessCoin(txin.prevout).out;
-            auto[script, consensus_weight_per_byte] = GetScriptForTransactionInput(utxo.scriptPubKey, txin);
+        for (size_t i{0}; i < tx.vin.size(); ++i) {
+            const CTxIn& txin{tx.vin[i]};
+            auto[script, consensus_weight_per_byte] = GetScriptForTransactionInput(spent_script(i), txin);
             if (weight_per_data_byte > consensus_weight_per_byte) {
                 const auto dcb = script.DatacarrierBytes(0, &txin.scriptWitness, FollowDeadBranches(txin));
-                mod_weight += int64_t(dcb.first + dcb.second) * (weight_per_data_byte - consensus_weight_per_byte);
+                // Priced as DatacarrierBytes counts it: the stricter of the script-level count and the field budget.
+                mod_weight += int64_t(std::max(dcb.first, scriptshape::FieldBudgetBytes(spent_script(i), txin)) + dcb.second) * (weight_per_data_byte - consensus_weight_per_byte);
             }
         }
         if (::g_reject_bpub) mod_weight += int64_t(BPUBBytes(tx)) * (weight_per_data_byte - 1);
@@ -728,7 +944,8 @@ int32_t CalculateExtraTxWeight(const CTransaction& tx, const CCoinsViewCache& vi
             for (size_t i{tx.vout.size()}; i; ) {
                 const CTxOut& txout = tx.vout[--i];
                 const auto dcb = txout.scriptPubKey.DatacarrierBytes(tx.vout.size() - i);
-                mod_weight += int64_t(dcb.first + dcb.second) * (weight_per_data_byte - WITNESS_SCALE_FACTOR);
+                const size_t counted{data_outputs.empty() ? size_t{0} : data_outputs[i]};
+                mod_weight += int64_t(std::max(dcb.first + dcb.second, counted)) * (weight_per_data_byte - WITNESS_SCALE_FACTOR);
             }
         }
     }
@@ -736,7 +953,18 @@ int32_t CalculateExtraTxWeight(const CTransaction& tx, const CCoinsViewCache& vi
     return int32_t(std::min(mod_weight, int64_t{std::numeric_limits<int32_t>::max()}));
 }
 
+int32_t CalculateExtraTxWeight(const CTransaction& tx, const CCoinsViewCache& view, const unsigned int weight_per_data_byte, const std::vector<size_t>& data_outputs)
+{
+    return ExtraTxWeight(tx, [&](size_t i) -> const CScript& { return view.AccessCoin(tx.vin[i].prevout).out.scriptPubKey; }, weight_per_data_byte, data_outputs);
+}
+
+int32_t CalculateExtraTxWeight(const CTransaction& tx, const std::vector<Coin>& prevouts, const unsigned int weight_per_data_byte, const std::vector<size_t>& data_outputs)
+{
+    return ExtraTxWeight(tx, [&](size_t i) -> const CScript& { return prevouts.at(i).out.scriptPubKey; }, weight_per_data_byte, data_outputs);
+}
+
 bool g_reject_bpub{DEFAULT_REJECT_BPUB};
+bool g_reject_fake_outputs{DEFAULT_REJECT_FAKE_OUTPUTS};
 
 static bool IsBPUBHeader(const std::vector<unsigned char>& head)
 {
@@ -752,14 +980,13 @@ static bool IsBPUBHeader(const std::vector<unsigned char>& head)
 size_t BPUBBytes(const CTransaction& tx)
 {
     // Spam can be pushed as the keys of a 1-of-N multisig, since nothing checks the other keys
-    // once the last one signs. Inputs whose witness ends in such a script with the same last key
-    // are joined in input order, taking each key but the last less its first and last bytes, and
-    // counted when the result opens with a known spam header. Keys are taken both as pushes of
-    // any size but OP_0, with N as any opcode valued 0x50 + N, and as compressed keys with OP_N
-    // only, skipping any other input.
+    // once the last one signs. Inputs whose witness script opens with such a multisig, whatever
+    // follows it, and with the same last key are joined in input order, taking each key but the
+    // last less its first and last bytes. Their scripts count when the result, read from any of
+    // them, opens with a known spam header. Keys are pushes of any size but OP_0, with N as any
+    // opcode valued 0x50 + N.
     struct Input {
         std::vector<unsigned char> control, head;
-        bool compressed_keys;
         size_t bytes;
     };
     std::vector<Input> inputs;
@@ -771,19 +998,17 @@ size_t BPUBBytes(const CTransaction& tx)
         CScript::const_iterator it{script.begin()};
         opcodetype opcode;
         if (!script.GetOp(it, opcode) || opcode != OP_1) continue;
-        Input input{{}, {}, true, script.size()};
+        Input input{{}, {}, script.size()};
         size_t keys{0};
         bool parsed;
         while ((parsed = script.GetOp(it, opcode, push_data)) && opcode > OP_0 && opcode <= OP_PUSHDATA4) {
             if (keys++ && input.head.size() < 10 && input.control.size() > 2) {
                 input.head.insert(input.head.end(), input.control.begin() + 1, input.control.begin() + 1 + std::min(10 - input.head.size(), input.control.size() - 2));
             }
-            input.compressed_keys &= push_data.size() == CPubKey::COMPRESSED_SIZE;
             input.control.swap(push_data);
         }
         if (!parsed || keys < 2 || static_cast<size_t>(opcode) != 0x50 + keys) continue;
-        input.compressed_keys &= keys <= 16;
-        if (!script.GetOp(it, opcode) || opcode != OP_CHECKMULTISIG || it != script.end()) continue;
+        if (!script.GetOp(it, opcode) || opcode != OP_CHECKMULTISIG) continue;
         inputs.push_back(std::move(input));
     }
 
@@ -791,16 +1016,20 @@ size_t BPUBBytes(const CTransaction& tx)
     size_t bytes{0};
     for (auto stream{inputs.begin()}; stream != inputs.end();) {
         const auto end{std::find_if(stream, inputs.end(), [&](const Input& input) { return input.control != stream->control; })};
-        std::vector<unsigned char> head, compressed_head;
-        size_t stream_bytes{0};
-        for (auto input{stream}; input != end; ++input) {
-            if (head.size() < 10) head.insert(head.end(), input->head.begin(), input->head.end());
-            if (input->compressed_keys && compressed_head.size() < 10) {
-                compressed_head.insert(compressed_head.end(), input->head.begin(), input->head.end());
+        // Only an input that adds bytes opens a header, and each opening stops at 10 bytes, so no
+        // input is read by more than 10 openings.
+        bool found{false};
+        for (auto first{stream}; first != end && !found; ++first) {
+            if (first->head.empty()) continue;
+            std::vector<unsigned char> head;
+            for (auto input{first}; input != end && head.size() < 10; ++input) {
+                head.insert(head.end(), input->head.begin(), input->head.end());
             }
-            stream_bytes += input->bytes;
+            found = IsBPUBHeader(head);
         }
-        if (IsBPUBHeader(head) || IsBPUBHeader(compressed_head)) bytes += stream_bytes;
+        if (found) {
+            for (auto input{stream}; input != end; ++input) bytes += input->bytes;
+        }
         stream = end;
     }
     return bytes;
