@@ -81,7 +81,9 @@ class PruneTest(BitcoinTestFramework):
         self.extra_args = [
             self.full_node_default_args,
             self.full_node_default_args,
-            ["-maxreceivebuffer=20000", "-prune=550"],
+            # -refetchblocks=0: this test asserts stock pruned-block errors and
+            # re-download-on-reorg behaviour, which transparent re-fetch would mask.
+            ["-maxreceivebuffer=20000", "-prune=550", "-refetchblocks=0"],
             ["-maxreceivebuffer=20000"],
             ["-maxreceivebuffer=20000"],
             ["-prune=550", "-blockfilterindex=1"],
@@ -136,7 +138,7 @@ class PruneTest(BitcoinTestFramework):
         )
 
     def test_rescan_blockchain(self):
-        self.restart_node(0, ["-prune=550"])
+        self.restart_node(0, ["-prune=550", "-refetchblocks=0"])
         assert_raises_rpc_error(-1, "Can't rescan beyond pruned data. Use RPC call getblockchaininfo to determine your pruned height.", self.nodes[0].rescanblockchain)
 
     def test_height_min(self):
@@ -362,7 +364,7 @@ class PruneTest(BitcoinTestFramework):
     def test_wallet_rescan(self):
         # check that the pruning node's wallet is still in good shape
         self.log.info("Stop and start pruning node to trigger wallet rescan")
-        self.restart_node(2, extra_args=["-prune=550"])
+        self.restart_node(2, extra_args=["-prune=550", "-refetchblocks=0"])
 
         self.wait_until(lambda: self.nodes[2].getwalletinfo()["scanning"] == False)
         self.wait_until(lambda: self.nodes[2].getwalletinfo()["lastprocessedblock"]["height"] == self.nodes[2].getblockcount())

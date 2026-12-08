@@ -11,7 +11,9 @@
 #include <common/types.h>
 #include <consensus/amount.h>
 #include <core_io.h>
+#include <interfaces/chain.h>
 #include <key_io.h>
+#include <node/context.h>
 #include <node/types.h>
 #include <outputtype.h>
 #include <pow.h>
@@ -23,6 +25,7 @@
 #include <tinyformat.h>
 #include <uint256.h>
 #include <univalue.h>
+#include <util/any.h>
 #include <util/check.h>
 #include <util/result.h>
 #include <util/strencodings.h>
@@ -30,6 +33,7 @@
 #include <util/translation.h>
 
 #include <algorithm>
+#include <chrono>
 #include <iterator>
 #include <string_view>
 #include <tuple>
@@ -45,6 +49,27 @@ using util::TrimString;
 
 const std::string UNIX_EPOCH_TIME = "UNIX epoch time";
 const std::string EXAMPLE_ADDRESS[2] = {"bc1q09vm5lfy0j5reeulh4x5752q25uqqvz34hufdl", "bc1q02ad21edsxd23d32dfgqqsz4vv4nmtfzuklhy3"};
+
+interfaces::BlockRefetchOptions GetBlockRefetchOptions(const std::any& context, const UniValue& options, bool method_default, std::function<bool()> interrupt)
+{
+    const node::NodeContext* node{util::AnyPtr<node::NodeContext>(context)};
+    interfaces::BlockRefetchOptions result;
+    result.enabled = node && node->args ? node->args->GetBoolArg("-refetchblocks").value_or(method_default) : method_default;
+    if (options.isObject()) {
+        const UniValue& enabled{options["refetch_blocks"]};
+        if (!enabled.isNull()) result.enabled = enabled.get_bool();
+        const UniValue& timeout{options["refetch_timeout"]};
+        if (!timeout.isNull()) {
+            const int64_t value{timeout.getInt<int64_t>()};
+            if (value < 0) throw JSONRPCError(RPC_INVALID_PARAMETER, "refetch_timeout must be non-negative");
+            const auto max_timeout{std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::time_point::max() - std::chrono::steady_clock::now()).count()};
+            if (value > max_timeout) throw JSONRPCError(RPC_INVALID_PARAMETER, "refetch_timeout is too large");
+            if (value > 0) result.timeout = std::chrono::milliseconds{value};
+        }
+    }
+    result.interrupt = std::move(interrupt);
+    return result;
+}
 
 std::string GetAllOutputTypes()
 {
