@@ -1,4 +1,4 @@
-Bitcoin Vibe Node version 29.5.1.knots20260508.vibe20261205 is now available.
+Bitcoin Vibe Node version 29.5.1.knots20260508.vibe20261208 is now available.
 
 Bitcoin Vibe Node ("Vibe") is an automated, LLM-maintained downstream derivative
 of Bitcoin Knots. Every Vibe release is based on the corresponding Knots release
@@ -116,8 +116,9 @@ Relay policy and fees
   `-rejectunknowninputscripts` option (off by default) refuses unknown shapes
   and counts unproven script fields past `-unprovenfieldallowance`, together
   with unproven multisig keys, against the `-datacarriersize` budget. Off, no
-  script is refused and nothing is counted. LND's taproot revocation leaf is
-  among the recognised shapes. (knots#481, knots#487, knots#527)
+  script is refused and nothing is counted. LND's taproot revocation leaf, and the
+  swap and HTLC layouts seen on mainnet, are among the recognised shapes.
+  (knots#481, knots#487, knots#527)
 
 - `-rejecttokens` now also recognises JSON-shaped and Omni-layer token
   messages. (knots#489)
