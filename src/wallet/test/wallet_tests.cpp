@@ -216,6 +216,66 @@ BOOST_FIXTURE_TEST_CASE(scan_for_wallet_transactions, TestChain100Setup)
     }
 }
 
+BOOST_FIXTURE_TEST_CASE(rescan_from_time_shutdown, TestChain100Setup)
+{
+    CWallet wallet(m_node.chain.get(), "", CreateMockableWalletDatabase());
+    {
+        LOCK(wallet.cs_wallet);
+        LOCK(Assert(m_node.chainman)->GetMutex());
+        wallet.SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
+    }
+    WalletRescanReserver reserver(wallet);
+    BOOST_REQUIRE(reserver.reserve());
+
+    BOOST_REQUIRE(m_node.shutdown_request());
+    const int64_t start_time{WITH_LOCK(cs_main, return m_node.chainman->ActiveChain()[50]->GetBlockTime()) + TIMESTAMP_WINDOW};
+    BOOST_CHECK(!wallet.RescanFromTime(start_time, reserver, /*update=*/true));
+    BOOST_CHECK(!wallet.IsAbortingRescan());
+    BOOST_REQUIRE(m_node.shutdown_signal->reset());
+}
+
+BOOST_FIXTURE_TEST_CASE(rescan_interrupted_by_unload, TestChain100Setup)
+{
+    WalletContext context;
+    context.chain = m_node.chain.get();
+    auto wallet = std::make_shared<CWallet>(m_node.chain.get(), "", CreateMockableWalletDatabase());
+    {
+        LOCK(wallet->cs_wallet);
+        LOCK(cs_main);
+        wallet->SetLastBlockProcessed(m_node.chainman->ActiveChain().Height(), m_node.chainman->ActiveChain().Tip()->GetBlockHash());
+    }
+    BOOST_REQUIRE(AddWallet(context, wallet));
+    WalletRescanReserver reserver(*wallet);
+    BOOST_REQUIRE(reserver.reserve());
+
+    // Unload the wallet while the rescan is in progress
+    std::promise<void> entered;
+    std::promise<void> resume;
+    auto entered_future = entered.get_future();
+    auto resume_future = resume.get_future();
+    interfaces::BlockRefetchOptions options;
+    options.interrupt = [&, first = true]() mutable {
+        if (first) {
+            first = false;
+            entered.set_value();
+            resume_future.wait();
+        }
+        return false;
+    };
+    auto scan = std::async(std::launch::async, [&] {
+        return wallet->RescanFromTime(/*startTime=*/1, reserver, /*update=*/true, &options);
+    });
+    if (entered_future.wait_for(5s) != std::future_status::ready) {
+        resume.set_value();
+        BOOST_FAIL("Rescan did not start");
+        return;
+    }
+    const bool removed = RemoveWallet(context, wallet, /*load_on_start=*/std::nullopt);
+    resume.set_value();
+    BOOST_CHECK(removed);
+    BOOST_CHECK(!scan.get());
+}
+
 BOOST_FIXTURE_TEST_CASE(importmulti_rescan, TestChain100Setup)
 {
     // Cap last block file size, and mine new block in a new block file.
@@ -263,6 +323,9 @@ BOOST_FIXTURE_TEST_CASE(importmulti_rescan, TestChain100Setup)
         request.m_wallet_restriction = "";
         request.params.setArray();
         request.params.push_back(std::move(keys));
+        UniValue options(UniValue::VOBJ);
+        options.pushKV("refetch_blocks", false);
+        request.params.push_back(std::move(options));
 
         UniValue response = importmulti().HandleRequest(request);
         BOOST_CHECK_EQUAL(response.write(),
@@ -1018,6 +1081,47 @@ BOOST_FIXTURE_TEST_CASE(CreateWallet, TestChain100Setup)
     }
 
 
+    TestUnloadWallet(std::move(wallet));
+}
+
+//! Check that a transaction whose block becomes active after the wallet's
+//! transactions are loaded, but before chain notifications are attached, is
+//! still marked confirmed.
+BOOST_FIXTURE_TEST_CASE(LoadWalletChainAdvance, TestChain100Setup)
+{
+    m_args.ForceSetArg("-unsafesqlitesync", "1");
+    WalletContext context;
+    context.args = &m_args;
+    context.chain = m_node.chain.get();
+    auto wallet = TestLoadWallet(context);
+    CKey key = GenerateRandomKey();
+    AddKey(*wallet, key);
+
+    auto block_tx = TestSimpleSpend(*m_coinbase_txns[0], 0, coinbaseKey, GetScriptForRawPubKey(key.GetPubKey()));
+    CreateAndProcessBlock({block_tx}, GetScriptForRawPubKey(coinbaseKey.GetPubKey()));
+    m_node.validation_signals->SyncWithValidationInterfaceQueue();
+    {
+        LOCK(wallet->cs_wallet);
+        BOOST_CHECK(wallet->GetWalletTx(block_tx.GetHash())->isConfirmed());
+    }
+    TestUnloadWallet(std::move(wallet));
+
+    // Make the block confirming block_tx look not yet connected while the
+    // wallet's transactions are loaded, then connect it before AttachChain,
+    // as if the node was catching up after an unclean shutdown.
+    CBlockIndex* tip = WITH_LOCK(cs_main, return m_node.chainman->ActiveChain().Tip());
+    WITH_LOCK(cs_main, m_node.chainman->ActiveChain().SetTip(*tip->pprev));
+    DebugLogHelper reconnect("[default wallet] Wallet completed loading", [&](const std::string* s) {
+        if (s) WITH_LOCK(cs_main, m_node.chainman->ActiveChain().SetTip(*tip));
+        return true;
+    });
+
+    wallet = TestLoadWallet(context);
+    BOOST_CHECK_EQUAL(WITH_LOCK(cs_main, return m_node.chainman->ActiveChain().Tip()), tip);
+    {
+        LOCK(wallet->cs_wallet);
+        BOOST_CHECK(wallet->GetWalletTx(block_tx.GetHash())->isConfirmed());
+    }
     TestUnloadWallet(std::move(wallet));
 }
 

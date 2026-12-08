@@ -16,8 +16,11 @@
 #include <httpserver.h>
 #include <index/blockfilterindex.h>
 #include <index/txindex.h>
+#include <interfaces/chain.h>
+#include <interfaces/handler.h>
 #include <node/blockstorage.h>
 #include <node/context.h>
+#include <node/transaction.h>
 #include <primitives/block.h>
 #include <primitives/transaction.h>
 #include <rpc/blockchain.h>
@@ -407,12 +410,38 @@ static bool rest_block(const std::any& context,
         return RESTERR(req, HTTP_BAD_REQUEST, "Invalid hash: " + hashStr);
     }
 
+    UniValue refetch_options(UniValue::VOBJ);
+    if (const auto value{req->GetQueryParameter("refetch_blocks")}) {
+        if (*value == "1" || *value == "true") {
+            refetch_options.pushKV("refetch_blocks", true);
+        } else if (*value == "0" || *value == "false") {
+            refetch_options.pushKV("refetch_blocks", false);
+        } else {
+            return RESTERR(req, HTTP_BAD_REQUEST, "Invalid refetch_blocks value");
+        }
+    }
+    if (const auto value{req->GetQueryParameter("refetch_timeout")}) {
+        int64_t timeout;
+        if (!ParseInt64(*value, &timeout) || timeout < 0) {
+            return RESTERR(req, HTTP_BAD_REQUEST, "Invalid refetch_timeout value");
+        }
+        refetch_options.pushKV("refetch_timeout", timeout);
+    }
+    interfaces::BlockRefetchOptions options;
+    try {
+        options = GetBlockRefetchOptions(context, refetch_options, /*method_default=*/true, [req] { return req->ClientDisconnected(); });
+    } catch (const UniValue& error) {
+        return RESTERR(req, HTTP_BAD_REQUEST, error["message"].get_str());
+    }
+    std::unique_ptr<interfaces::Handler> prune_lock;
+
     FlatFilePos pos{};
     const CBlockIndex* pblockindex = nullptr;
     const CBlockIndex* tip = nullptr;
     ChainstateManager* maybe_chainman = GetChainman(context, req);
     if (!maybe_chainman) return false;
     ChainstateManager& chainman = *maybe_chainman;
+    MaybeRefetchBlockData(context, *hash, options, prune_lock);
     {
         LOCK(cs_main);
         tip = chainman.ActiveChain().Tip();
@@ -905,8 +934,34 @@ static bool rest_tx(const std::any& context, HTTPRequest* req, const std::string
     }
 
     case RESTResponseFormat::JSON: {
+        int64_t policy_vsize = POLICY_VSIZE_DEFAULT;
+        if (!tx->IsCoinBase() && !hashBlock.IsNull()) {
+            const CBlockIndex* pindex = WITH_LOCK(cs_main, return node->chainman->m_blockman.LookupBlockIndex(hashBlock));
+            if (pindex && WITH_LOCK(cs_main, return pindex->nStatus & BLOCK_HAVE_MASK)) {
+                CBlockUndo block_undo;
+                CBlock block;
+                if (node->chainman->m_blockman.ReadBlockUndo(block_undo, *pindex) &&
+                    node->chainman->m_blockman.ReadBlock(block, *pindex)) {
+                    const CTxUndo* txundo = node::FindTxUndo(*tx, block, block_undo);
+                    if (txundo) {
+                        policy_vsize = node::GetPolicyVirtualTransactionSize(*tx, *txundo);
+                    }
+                }
+            }
+        }
+        if (policy_vsize == POLICY_VSIZE_DEFAULT && !tx->IsCoinBase() && node->mempool) {
+            LOCK(node->mempool->cs);
+            auto it = node->mempool->mapTx.find(tx->GetHash());
+            if (it != node->mempool->mapTx.end()) {
+                policy_vsize = it->GetTxSize();
+            }
+        }
+        if (policy_vsize < 0 && !tx->IsCoinBase()) {
+            // Omit rather than report a size that ignores policy weight
+            policy_vsize = POLICY_VSIZE_OMIT;
+        }
         UniValue objTx(UniValue::VOBJ);
-        TxToUniv(*tx, /*block_hash=*/hashBlock, /*entry=*/ objTx);
+        TxToUniv(*tx, /*block_hash=*/hashBlock, /*entry=*/objTx, /*include_hex=*/true, /*txundo=*/nullptr, TxVerbosity::SHOW_DETAILS, policy_vsize);
         std::string strJSON = objTx.write() + "\n";
         req->WriteHeader("Content-Type", "application/json");
         req->WriteReply(HTTP_OK, strJSON);
