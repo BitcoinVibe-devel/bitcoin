@@ -38,8 +38,18 @@ static const int MAX_PUBKEYS_PER_MULTISIG = 20;
 /** The limit of keys in OP_CHECKSIGADD-based scripts. It is due to the stack limit in BIP342. */
 static constexpr unsigned int MAX_PUBKEYS_PER_MULTI_A = 999;
 
-/** The public keys a non-empty signature verified against while one input was executed. */
-using VerifiedKeys = std::set<std::vector<unsigned char>>;
+/**
+ * The public keys a non-empty signature verified against while one input was executed. As a set it is
+ * only that. It also carries the exact bytes of each signature that verified, in `sigs`, for policy
+ * that needs to know which witness items were signatures rather than items shaped like one. Nothing
+ * that reads the keys looks at `sigs`.
+ */
+struct VerifiedKeys : std::set<std::vector<unsigned char>> {
+    using std::set<std::vector<unsigned char>>::set;
+    VerifiedKeys() = default;
+    //! Each non-empty signature, with its sighash byte as it sits in the witness, that a check accepted.
+    std::set<std::vector<unsigned char>> sigs;
+};
 
 // Maximum script length in bytes
 static const int MAX_SCRIPT_SIZE = 10000;
@@ -599,8 +609,10 @@ public:
      *  known from an earlier call on the same script that reached its normal return: recompute only the
      *  unproven-pubkey part (.first) from verified_keys and reuse counted for the rest, skipping the
      *  dead-branch scan. Must not be called for a script that took an early return (unconditional
-     *  OP_RETURN, unparsable), where counted does not describe the script. */
-    std::pair<size_t, size_t> DatacarrierBytesReusing(size_t remaining_outputs, const CScriptWitness* witness, const VerifiedKeys* verified_keys, size_t counted) const;
+     *  OP_RETURN, unparsable), where counted does not describe the script. first is the .first of that
+     *  call; what it holds besides the unproven-pubkey part (the budgeted bytes of LND's revocation
+     *  leaf) does not depend on the keys and is carried over. */
+    std::pair<size_t, size_t> DatacarrierBytesReusing(size_t remaining_outputs, const CScriptWitness* witness, const VerifiedKeys* verified_keys, size_t first, size_t counted) const;
 
     void clear()
     {
@@ -622,6 +634,9 @@ struct DeadParts {
  * marks nothing, so a spendable script is never read as dead.
  */
 DeadParts FindDeadParts(const CScript& script);
+
+/** Whether the witness has the form of a taproot script path spend of LND's to_local revocation leaf, whose dropped key counts toward the -datacarriersize budget rather than as non-standard data */
+bool IsLnTaprootRevokeLeaf(const CScript& script, const CScriptWitness& witness);
 
 struct CScriptWitness
 {

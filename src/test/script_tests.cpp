@@ -2346,35 +2346,35 @@ BOOST_AUTO_TEST_CASE(script_DatacarrierBytes_tx_verified_keys)
     // honest input 0 with its own set adds nothing.
     {
         const CTransaction tx{make_tx({&honest_witness, &decoy_witness})};
-        BOOST_CHECK_EQUAL(0U, DatacarrierBytes(tx, view).first);
-        BOOST_CHECK_EQUAL(132U, DatacarrierBytes(tx, view, &verified_both).first);
+        BOOST_CHECK_EQUAL(0U, DatacarrierBytes(tx, view, DataOutputBytes(tx, &view)).first);
+        BOOST_CHECK_EQUAL(132U, DatacarrierBytes(tx, view, DataOutputBytes(tx, &view), &verified_both).first);
         // Sets crossed over the inputs: input 1 verified all of its keys, input 0 verified none of its own.
         const std::vector<VerifiedKeys> crossed{VerifiedKeys{}, KeysUpTo(15)};
-        BOOST_CHECK_EQUAL(0U, DatacarrierBytes(tx, view, &crossed).first);
+        BOOST_CHECK_EQUAL(0U, DatacarrierBytes(tx, view, DataOutputBytes(tx, &view), &crossed).first);
         const std::vector<VerifiedKeys> only_first_input{KeysUpTo(15), VerifiedKeys{}};
-        BOOST_CHECK_EQUAL(165U, DatacarrierBytes(tx, view, &only_first_input).first);
+        BOOST_CHECK_EQUAL(165U, DatacarrierBytes(tx, view, DataOutputBytes(tx, &view), &only_first_input).first);
     }
     // And in input 0 only, with the honest one after it.
     {
         const CTransaction tx{make_tx({&decoy_witness, &honest_witness})};
-        BOOST_CHECK_EQUAL(132U, DatacarrierBytes(tx, view, &verified_both).first);
+        BOOST_CHECK_EQUAL(132U, DatacarrierBytes(tx, view, DataOutputBytes(tx, &view), &verified_both).first);
     }
     // Two decoys add up.
     {
         const CTransaction tx{make_tx({&decoy_witness, &decoy_witness})};
-        BOOST_CHECK_EQUAL(264U, DatacarrierBytes(tx, view, &verified_both).first);
+        BOOST_CHECK_EQUAL(264U, DatacarrierBytes(tx, view, DataOutputBytes(tx, &view), &verified_both).first);
     }
     // Nothing observed (an empty vector) or a vector that does not have one set per input is not an
     // observation, whatever it holds, and the static count stands.
     {
         const CTransaction tx{make_tx({&honest_witness, &decoy_witness})};
         const std::vector<VerifiedKeys> empty;
-        BOOST_CHECK(DatacarrierBytes(tx, view, &empty) == DatacarrierBytes(tx, view));
+        BOOST_CHECK(DatacarrierBytes(tx, view, DataOutputBytes(tx, &view), &empty) == DatacarrierBytes(tx, view, DataOutputBytes(tx, &view)));
         const std::vector<VerifiedKeys> too_short{one};
-        BOOST_CHECK(DatacarrierBytes(tx, view, &too_short) == DatacarrierBytes(tx, view));
+        BOOST_CHECK(DatacarrierBytes(tx, view, DataOutputBytes(tx, &view), &too_short) == DatacarrierBytes(tx, view, DataOutputBytes(tx, &view)));
         const std::vector<VerifiedKeys> too_long{one, one, one};
-        BOOST_CHECK(DatacarrierBytes(tx, view, &too_long) == DatacarrierBytes(tx, view));
-        BOOST_CHECK_EQUAL(0U, DatacarrierBytes(tx, view, &empty).first);
+        BOOST_CHECK(DatacarrierBytes(tx, view, DataOutputBytes(tx, &view), &too_long) == DatacarrierBytes(tx, view, DataOutputBytes(tx, &view)));
+        BOOST_CHECK_EQUAL(0U, DatacarrierBytes(tx, view, DataOutputBytes(tx, &view), &empty).first);
     }
 
     // The cached recount (fill the cache from the static count, then recount reusing it) equals the
@@ -2390,7 +2390,8 @@ BOOST_AUTO_TEST_CASE(script_DatacarrierBytes_tx_verified_keys)
         data_and_keys.insert(data_and_keys.end(), decoy_tail.begin(), decoy_tail.end());
         const CScriptWitness data_witness{MultisigWitness(15, data_and_keys)};
         // Guard: the added shape really does carry a non-zero dead-branch count for the recount to reuse.
-        BOOST_CHECK(DatacarrierBytes(make_tx({&data_witness}), view).second > 0);
+        const CTransaction data_tx{make_tx({&data_witness})};
+        BOOST_CHECK(DatacarrierBytes(data_tx, view, DataOutputBytes(data_tx, &view)).second > 0);
 
         const std::vector<std::vector<const CScriptWitness*>> shapes{
             {&honest_witness, &decoy_witness},
@@ -2412,10 +2413,36 @@ BOOST_AUTO_TEST_CASE(script_DatacarrierBytes_tx_verified_keys)
             const CTransaction tx{make_tx(shape)};
             for (const auto& keys : key_sets) {
                 std::vector<DatacarrierInputCache> cache;
-                DatacarrierBytes(tx, view, /*verified_keys=*/nullptr, &cache); // populate from the static count
-                BOOST_CHECK(DatacarrierBytes(tx, view, &keys, &cache) == DatacarrierBytes(tx, view, &keys));
+                DatacarrierBytes(tx, view, DataOutputBytes(tx, &view), /*verified_keys=*/nullptr, &cache); // populate from the static count
+                BOOST_CHECK(DatacarrierBytes(tx, view, DataOutputBytes(tx, &view), &keys, &cache) == DatacarrierBytes(tx, view, DataOutputBytes(tx, &view), &keys));
             }
         }
+
+        // A script path spend of LND's revocation leaf puts 34 budgeted bytes in .first beside its
+        // unproven-pubkey part, and no key changes them. Next to a decoy input, the recount that reuses
+        // the cache keeps them, as the one with no cache does.
+        const CScript leaf{CScript() << std::vector<unsigned char>(32, 1) << OP_DROP << std::vector<unsigned char>(32, 2) << OP_CHECKSIG};
+        const CScriptWitness leaf_witness{TapscriptWitness(1, 1, leaf)};
+        const CScript p2tr{CScript() << OP_1 << std::vector<unsigned char>(32, 3)};
+        CMutableTransaction mtx;
+        for (const auto& [input_witness, spk] : std::vector<std::pair<const CScriptWitness*, CScript>>{{&leaf_witness, p2tr}, {&decoy_witness, p2wsh}}) {
+            const COutPoint prevout{Txid::FromUint256(uint256{static_cast<unsigned char>(mtx.vin.size() + 101)}), 0};
+            view.AddCoin(prevout, Coin{CTxOut{COIN, spk}, 1, false}, true);
+            mtx.vin.emplace_back(prevout);
+            mtx.vin.back().scriptWitness = *input_witness;
+        }
+        mtx.vout.emplace_back(COIN, CScript() << OP_TRUE);
+        const CTransaction leaf_tx{mtx};
+        BOOST_CHECK_EQUAL(DatacarrierBytes(leaf_tx, view, DataOutputBytes(leaf_tx, &view)).first, 34U);
+        for (const auto& keys : key_sets) {
+            std::vector<DatacarrierInputCache> cache;
+            DatacarrierBytes(leaf_tx, view, DataOutputBytes(leaf_tx, &view), /*verified_keys=*/nullptr, &cache);
+            BOOST_CHECK(DatacarrierBytes(leaf_tx, view, DataOutputBytes(leaf_tx, &view), &keys, &cache) == DatacarrierBytes(leaf_tx, view, DataOutputBytes(leaf_tx, &view), &keys));
+        }
+        // With one of the decoy's 15 keys verified that is 132 bytes for the decoy and the leaf's 34
+        std::vector<DatacarrierInputCache> cache;
+        DatacarrierBytes(leaf_tx, view, DataOutputBytes(leaf_tx, &view), /*verified_keys=*/nullptr, &cache);
+        BOOST_CHECK_EQUAL(DatacarrierBytes(leaf_tx, view, DataOutputBytes(leaf_tx, &view), &verified_both, &cache).first, 166U);
     }
 }
 
@@ -2456,9 +2483,12 @@ BOOST_AUTO_TEST_CASE(key_recording_signature_checker)
         BOOST_CHECK_EQUAL(answer, recorder.CheckLockTime(CScriptNum{1}));
         BOOST_CHECK_EQUAL(answer, recorder.CheckSequence(CScriptNum{1}));
         BOOST_CHECK_EQUAL(keys.size(), answer ? 2U : 0U);
+        // the signatures that verified are noted as well, and only those
+        BOOST_CHECK_EQUAL(keys.sigs.size(), answer ? 1U : 0U);
         if (answer) {
             BOOST_CHECK(keys.count(key));
             BOOST_CHECK(keys.count(xonly));
+            BOOST_CHECK(keys.sigs.count(sig));
         }
     }
 
@@ -2473,6 +2503,16 @@ BOOST_AUTO_TEST_CASE(key_recording_signature_checker)
         BOOST_CHECK(recorder.CheckECDSASignature(sig, k, code, SigVersion::WITNESS_V0));
     }
     BOOST_CHECK_EQUAL(keys.size(), size_t{MAX_PUBKEYS_PER_MULTI_A});
+    // one signature checked against every key is one recorded signature
+    BOOST_CHECK_EQUAL(keys.sigs.size(), 1U);
+    // distinct signatures are capped like the keys
+    for (unsigned int i{0}; i < MAX_PUBKEYS_PER_MULTI_A + 10; ++i) {
+        std::vector<unsigned char> s(72, 1);
+        s[1] = i & 0xff;
+        s[2] = i >> 8;
+        BOOST_CHECK(recorder.CheckECDSASignature(s, key, code, SigVersion::WITNESS_V0));
+    }
+    BOOST_CHECK_EQUAL(keys.sigs.size(), size_t{MAX_PUBKEYS_PER_MULTI_A});
 
     // The signature hash rules reach the wrapped checker as given, and a key is noted under either set.
     for (const SighashRules accepted : {SighashRules::LEGACY, SighashRules::UNIFIED}) {
@@ -2485,6 +2525,58 @@ BOOST_AUTO_TEST_CASE(key_recording_signature_checker)
             BOOST_CHECK_EQUAL(expected, rules_recorder.CheckSchnorrSignature(sig, xonly, SigVersion::TAPSCRIPT, execdata, nullptr, asked));
             BOOST_CHECK_EQUAL(rules_keys.size(), expected ? 2U : 0U);
         }
+    }
+}
+
+BOOST_AUTO_TEST_CASE(script_DataCarrierBytes_ln_taproot_revoke)
+{
+    using zeros = std::vector<unsigned char>;
+
+    // The to_local revocation leaf of an LND simple taproot channel pushes and drops the local
+    // delayed key. In a script path spend the 34 bytes the drop rule reads count toward the
+    // budget; anywhere else they are non-standard data
+    const CScript leaf{CScript() << zeros(32, 1) << OP_DROP << zeros(32, 2) << OP_CHECKSIG};
+    BOOST_CHECK_EQUAL("34+0", DatacarrierBytesStr(leaf, TapscriptWitness(1, 1, leaf)));
+    BOOST_CHECK_EQUAL("0+34", DatacarrierBytesStr(leaf));
+    BOOST_CHECK_EQUAL("0+34", DatacarrierBytesStr(leaf, CScriptWitness()));
+    // ... under P2WSH the script is the last witness item, with no control block over it
+    {
+        CScriptWitness p2wsh;
+        p2wsh.stack.emplace_back(64, 1);
+        p2wsh.stack.emplace_back(leaf.begin(), leaf.end());
+        BOOST_CHECK_EQUAL("0+34", DatacarrierBytesStr(leaf, p2wsh));
+    }
+    // The control block may be any depth, and an annex may follow it
+    {
+        CScriptWitness deep{TapscriptWitness(1, 1, leaf)};
+        deep.stack.back().resize(TAPROOT_CONTROL_BASE_SIZE + 3 * TAPROOT_CONTROL_NODE_SIZE, 0xab);
+        BOOST_CHECK_EQUAL("34+0", DatacarrierBytesStr(leaf, deep));
+        CScriptWitness annexed{TapscriptWitness(1, 1, leaf)};
+        annexed.stack.emplace_back(zeros{0x50});
+        BOOST_CHECK_EQUAL("34+0", DatacarrierBytesStr(leaf, annexed));
+    }
+    // ... while a control block of the wrong size or of another leaf version is no script path spend
+    {
+        CScriptWitness odd{TapscriptWitness(1, 1, leaf)};
+        odd.stack.back().resize(TAPROOT_CONTROL_BASE_SIZE + 1);
+        BOOST_CHECK_EQUAL("0+34", DatacarrierBytesStr(leaf, odd));
+        CScriptWitness version{TapscriptWitness(1, 1, leaf)};
+        version.stack.back()[0] = 0xc2;
+        BOOST_CHECK_EQUAL("0+34", DatacarrierBytesStr(leaf, version));
+    }
+    // Nothing near it goes to the budget: a push of another size on either side, a second push,
+    // anything before the leaf or after its OP_CHECKSIG, or OP_CHECKSIGVERIFY in its place
+    for (const auto& [expected, script] : std::vector<std::pair<std::string, CScript>>{
+             {"0+35", CScript() << zeros(33, 1) << OP_DROP << zeros(32, 2) << OP_CHECKSIG},
+             {"0+33", CScript() << zeros(31, 1) << OP_DROP << zeros(32, 2) << OP_CHECKSIG},
+             {"0+34", CScript() << zeros(32, 1) << OP_DROP << zeros(33, 2) << OP_CHECKSIG},
+             {"0+67", CScript() << zeros(32, 1) << zeros(32, 3) << OP_2DROP << zeros(32, 2) << OP_CHECKSIG},
+             {"0+68", CScript() << zeros(32, 1) << OP_DROP << zeros(32, 3) << OP_DROP << zeros(32, 2) << OP_CHECKSIG},
+             {"0+34", CScript() << OP_NOP << zeros(32, 1) << OP_DROP << zeros(32, 2) << OP_CHECKSIG},
+             {"0+34", CScript() << zeros(32, 1) << OP_DROP << zeros(32, 2) << OP_CHECKSIG << OP_NOP},
+             {"0+34", CScript() << zeros(32, 1) << OP_DROP << zeros(32, 2) << OP_CHECKSIGVERIFY << OP_1},
+         }) {
+        BOOST_CHECK_EQUAL(expected, DatacarrierBytesStr(script, TapscriptWitness(1, 1, script)));
     }
 }
 
