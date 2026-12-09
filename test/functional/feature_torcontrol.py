@@ -15,7 +15,9 @@ from test_framework.util import (
 
 
 class MockTorControlServer:
-    def __init__(self, port, manual_mode=False):
+    SERVICE_ID = "testserviceid1234567890123456789012345678901234567890123456"
+
+    def __init__(self, port, manual_mode=False, service_id=None, auth_ok=True):
         self.port = port
         self.sock = None
         self.conn = None
@@ -23,6 +25,8 @@ class MockTorControlServer:
         self.thread = None
         self.received_commands = []
         self.manual_mode = manual_mode
+        self.service_id = service_id if service_id is not None else self.SERVICE_ID
+        self.auth_ok = auth_ok
         self.conn_ready = threading.Event()
 
     def start(self):
@@ -76,12 +80,22 @@ class MockTorControlServer:
                                 conn.sendall(response.encode('utf-8'))
                 except socket.timeout:
                     continue
+                except OSError:
+                    break
         finally:
             conn.close()
 
     def send_raw(self, data):
         if self.conn:
             self.conn.sendall(data.encode('utf-8'))
+
+    def drop_connection(self):
+        """Drop the current control connection, letting the server accept a reconnect."""
+        if self.conn:
+            try:
+                self.conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                self.conn.close()
 
     def _get_response(self, command):
         if command == "PROTOCOLINFO 1":
@@ -92,12 +106,9 @@ class MockTorControlServer:
                 "250 OK\r\n"
             )
         elif command == "AUTHENTICATE":
-            return "250 OK\r\n"
+            return "250 OK\r\n" if self.auth_ok else "515 Authentication failed\r\n"
         elif command.startswith("ADD_ONION"):
-            return (
-                "250-ServiceID=testserviceid1234567890123456789012345678901234567890123456\r\n"
-                "250 OK\r\n"
-            )
+            return f"250-ServiceID={self.service_id}\r\n250 OK\r\n"
         elif command.startswith("GETINFO"):
             return "250-net/listeners/socks=\"127.0.0.1:9050\"\r\n250 OK\r\n"
         else:
@@ -113,14 +124,15 @@ class TorControlTest(BitcoinTestFramework):
         self._port_counter = getattr(self, '_port_counter', 0) + 1
         return p2p_port(self.num_nodes + self._port_counter)
 
-    def restart_with_mock(self, mock_tor):
+    def restart_with_mock(self, mock_tor, extra_args=None):
         mock_tor.start()
         self.restart_node(0, extra_args=[
             f"-torcontrol=127.0.0.1:{mock_tor.port}",
             f'-bind=127.0.0.1:{self.tor_p2p_port}=onion',
             "-listenonion=1",
+            "-torexecute=",
             "-debug=tor",
-        ])
+        ] + (extra_args or []))
 
         # Wait for connection and PROTOCOLINFO command
         mock_tor.conn_ready.wait(timeout=10)
@@ -258,12 +270,65 @@ class TorControlTest(BitcoinTestFramework):
 
         mock_tor.stop()
 
+    def test_lost_connection_warning(self):
+        self.log.info("Test the warning logged when an established Tor control connection is lost")
+
+        # A checksum-valid v3 onion name, so the advertised service is a real NET_ONION address.
+        onion_service_id = "pg6mmjiyjmcrsslvykfwnntlaru7p5svn6y2ymmju6nubxndf4pscryd"
+
+        def onion_in_localaddresses(expected):
+            addrs = self.nodes[0].getnetworkinfo()["localaddresses"]
+            return any(a["address"] == f"{onion_service_id}.onion" for a in addrs) == expected
+
+        mock_tor = MockTorControlServer(self.next_port(), service_id=onion_service_id)
+        with self.nodes[0].assert_debug_log(expected_msgs=["Got tor service ID"], timeout=20):
+            self.restart_with_mock(mock_tor)
+        self.wait_until(lambda: onion_in_localaddresses(True), timeout=10)
+
+        onion = next(n for n in self.nodes[0].getnetworkinfo()["networks"] if n["name"] == "onion")
+        assert_equal(onion["proxy"], "127.0.0.1:9050")
+        def lost(mock):
+            return (f"[warning] tor: Lost connection to Tor control port 127.0.0.1:{mock.port}; "
+                    f"until it reconnects, the onion service is not advertised")
+
+        outbound = " and outbound onion connections via 127.0.0.1:9050 may fail"
+
+        self.log.info("Test the warning mentions the outbound onion proxy when the proxy came from Tor")
+        with self.nodes[0].assert_debug_log(expected_msgs=[lost(mock_tor) + outbound], timeout=10):
+            mock_tor.drop_connection()
+        self.wait_until(lambda: onion_in_localaddresses(False), timeout=10)
+
+        self.log.info("Test it warns again each time a re-established connection is lost")
+        self.wait_until(lambda: onion_in_localaddresses(True), timeout=20)
+        with self.nodes[0].assert_debug_log(expected_msgs=[lost(mock_tor) + outbound], timeout=10):
+            mock_tor.drop_connection()
+        mock_tor.stop()
+
+        self.log.info("Test the warning does not mention outbound connections when -onion is set")
+        mock_tor = MockTorControlServer(self.next_port(), service_id=onion_service_id)
+        with self.nodes[0].assert_debug_log(expected_msgs=["Got tor service ID"], timeout=20):
+            self.restart_with_mock(mock_tor, extra_args=[f"-onion=127.0.0.1:{self.next_port()}"])
+        self.wait_until(lambda: onion_in_localaddresses(True), timeout=10)
+        with self.nodes[0].assert_debug_log(expected_msgs=[lost(mock_tor)], unexpected_msgs=["outbound onion"], timeout=10):
+            mock_tor.drop_connection()
+        mock_tor.stop()
+
+        self.log.info("Test no warning when the control connection never authenticated")
+        mock_tor = MockTorControlServer(self.next_port(), service_id=onion_service_id, auth_ok=False)
+        with self.nodes[0].assert_debug_log(expected_msgs=["[warning] tor: Authentication failed"], timeout=20):
+            self.restart_with_mock(mock_tor)
+        with self.nodes[0].assert_debug_log(expected_msgs=[f"Not connected to Tor control port 127.0.0.1:{mock_tor.port}"],
+                                            unexpected_msgs=["Lost connection to Tor control port"], timeout=10):
+            mock_tor.drop_connection()
+        mock_tor.stop()
+
     def run_test(self):
         self.test_basic()
         self.test_partial_data()
         self.test_pow_fallback()
         self.test_oversized_line()
         self.test_overmany_lines()
+        self.test_lost_connection_warning()
 
 
 if __name__ == '__main__':
