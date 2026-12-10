@@ -99,6 +99,11 @@ Networking
 - A node configured `-onlynet=onion` without a usable onion proxy now logs a
   one-time warning telling the operator to set `-proxy`/`-onion`. (knots#529)
 
+- If an authenticated Tor control connection is lost, the node logs a warning
+  that the onion service is no longer advertised until Tor reconnects, and —
+  when the onion proxy came from Tor itself — that outbound onion connections
+  through it may fail. (knots#522)
+
 Relay policy and fees
 ---------------------
 
