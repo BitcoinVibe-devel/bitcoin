@@ -125,26 +125,6 @@ BOOST_AUTO_TEST_CASE(headers_sync_requires_blake2b)
                });
     };
 
-    CNode legacy_peer{id++,
-                      /*sock=*/nullptr,
-                      CAddress{ip(0xa0b0c001), NODE_NONE},
-                      /*nKeyedNetGroupIn=*/0,
-                      /*nLocalHostNonceIn=*/0,
-                      CAddress(),
-                      /*addrNameIn=*/"",
-                      ConnectionType::MANUAL,
-                      /*inbound_onion=*/false,
-                      /*network_key=*/0};
-    connman.Handshake(
-        /*node=*/legacy_peer,
-        /*successfully_connected=*/true,
-        /*remote_services=*/ServiceFlags(NODE_NETWORK | NODE_WITNESS),
-        /*local_services=*/ServiceFlags(NODE_NETWORK | NODE_WITNESS | NODE_BLAKE2B),
-        /*version=*/PROTOCOL_VERSION,
-        /*relay_txs=*/true);
-    BOOST_CHECK(!has_getheaders(legacy_peer));
-    peerman.FinalizeNode(legacy_peer);
-
     CNode blake2b_peer{id++,
                       /*sock=*/nullptr,
                       CAddress{ip(0xa0b0c002), NODE_NONE},
@@ -163,7 +143,33 @@ BOOST_AUTO_TEST_CASE(headers_sync_requires_blake2b)
         /*version=*/PROTOCOL_VERSION,
         /*relay_txs=*/true);
     BOOST_CHECK(has_getheaders(blake2b_peer));
+
+    // While a fork-aware peer is available, a pre-fork peer is not a sync source.
+    CNode legacy_peer{id++,
+                      /*sock=*/nullptr,
+                      CAddress{ip(0xa0b0c001), NODE_NONE},
+                      /*nKeyedNetGroupIn=*/0,
+                      /*nLocalHostNonceIn=*/0,
+                      CAddress(),
+                      /*addrNameIn=*/"",
+                      ConnectionType::MANUAL,
+                      /*inbound_onion=*/false,
+                      /*network_key=*/0};
+    connman.Handshake(
+        /*node=*/legacy_peer,
+        /*successfully_connected=*/true,
+        /*remote_services=*/ServiceFlags(NODE_NETWORK | NODE_WITNESS),
+        /*local_services=*/ServiceFlags(NODE_NETWORK | NODE_WITNESS | NODE_BLAKE2B),
+        /*version=*/PROTOCOL_VERSION,
+        /*relay_txs=*/true);
+    BOOST_CHECK(!has_getheaders(legacy_peer));
+
+    // With no fork-aware peer left the fallback brings the pre-fork peer back in.
     peerman.FinalizeNode(blake2b_peer);
+    peerman.SendMessages(&legacy_peer);
+    BOOST_CHECK(has_getheaders(legacy_peer));
+
+    peerman.FinalizeNode(legacy_peer);
 }
 
 BOOST_FIXTURE_TEST_CASE(headers_sync_without_blake2b_scheduled, RegTestingSetup)
