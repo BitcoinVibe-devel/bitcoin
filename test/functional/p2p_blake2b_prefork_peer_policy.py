@@ -101,6 +101,12 @@ MAX_HEADERS_RESULTS = 2000
 # the low-work branch. Regtest's default is 0, which makes that branch unreachable.
 MIN_CHAIN_WORK = "0x1000000"
 
+# The BLAKE2b fork height. Regtest leaves it unset by default, and with no fork
+# scheduled StalePeerCommonHeight() is INT_MAX, which makes CanSyncHeadersFrom()
+# say yes to every peer -- i.e. the exclusion under test never applies at all.
+# Any height above the few blocks these cases mine keeps the nodes pre-fork.
+FORK_HEIGHT = 1000
+
 
 class Blake2bPreforkPeerPolicy(BitcoinTestFramework):
     def set_test_params(self):
@@ -110,8 +116,9 @@ class Blake2bPreforkPeerPolicy(BitcoinTestFramework):
         # the bootstrap fallback keys off is exactly what the test asserts:
         #   2 -> cases G and H, 3 -> case I, 4 -> case J, 5 and 6 -> case K.
         self.num_nodes = 7
-        low_work_args = ["-debug=net", f"-minimumchainwork={MIN_CHAIN_WORK}", "-checkblockindex=0"]
-        self.extra_args = [["-debug=net"]] * 5 + [low_work_args] * 2
+        base_args = ["-debug=net", f"-testactivationheight=blake2b@{FORK_HEIGHT}"]
+        low_work_args = base_args + [f"-minimumchainwork={MIN_CHAIN_WORK}", "-checkblockindex=0"]
+        self.extra_args = [base_args] * 5 + [low_work_args] * 2
 
     def setup_network(self):
         # Leave the nodes unconnected; every peer in this test is explicit.
