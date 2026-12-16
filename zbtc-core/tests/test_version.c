@@ -3,7 +3,8 @@
 
 #include "zbtc/version.h"
 
-int main(void)
+/* Called from test_bytes.c, which owns the target's single main(). */
+int test_version(void)
 {
     if (ZBTC_VERSION_MAJOR != 0 ||
         ZBTC_VERSION_MINOR != 1 ||

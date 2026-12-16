@@ -4,6 +4,9 @@
 
 #include "zbtc/bytes.h"
 
+/* Defined in tests/test_version.c. */
+int test_version(void);
+
 static int test_round_trip(void)
 {
     uint8_t buffer[13] = {0U};
@@ -33,10 +36,11 @@ static int test_round_trip(void)
         return 1;
     }
 
-    return decoded_u8 == 0x7FU &&
-           decoded_u32 == UINT32_C(0x78563412) &&
-           decoded_u64 == UINT64_C(0x0123456789ABCDEF) &&
-           reader.offset == sizeof(buffer);
+    /* The neighbouring tests return 0 on success and main reads them that way. */
+    return !(decoded_u8 == 0x7FU &&
+             decoded_u32 == UINT32_C(0x78563412) &&
+             decoded_u64 == UINT64_C(0x0123456789ABCDEF) &&
+             reader.offset == sizeof(buffer));
 }
 
 static int test_bounds(void)
@@ -82,7 +86,8 @@ static int test_byte_strings(void)
 
 int main(void)
 {
-    if (test_round_trip() != 0 ||
+    if (test_version() != 0 ||
+        test_round_trip() != 0 ||
         test_bounds() != 0 ||
         test_byte_strings() != 0) {
         (void)fprintf(stderr, "ZBTC byte serialization tests failed.\n");
