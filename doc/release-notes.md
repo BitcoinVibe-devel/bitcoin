@@ -275,6 +275,16 @@ Other
 - A standalone `contrib/txbridge` tool can relay transactions from
   SHA256d-network peers into a local node. (knots#393)
 
+- The tree briefly carried the design notes and identity of **ZBTC**, a
+  stranger's proposed new coin (12 documents, a README rewrite, a dormant ASERT
+  target helper and a dormant `zbtc-core/` C skeleton). That has been taken back
+  out: none of it was consensus-active here, and Vibe stages Bitcoin changes.
+  Three defects that rode along are kept: `contrib/circular-dependencies.py`
+  never stripped `.c`/`.cpp` from module names because of an unreachable
+  `return`, hiding every cycle through a translation unit; the CI runner
+  selection read outputs the job never declared; and the workflow concurrency
+  group was unique per run, so `cancel-in-progress` never fired. (knots#533, vibe#9)
+
 - The node now stops with an error if it detects UTXO database deserialization
   errors, instead of continuing. (knots#494)
 
@@ -369,6 +379,10 @@ Other
 - knots#347 univalue: Canonicalize \uXXXX escapes in the round-trip test
 - knots#209 test: Strengthen the feature_block invalid-header-version case
 - knots#367 contrib: Make verify-commits fail closed on unreconcilable history
+- vibe#9 ci: Declare the runner-selection outputs the workflow reads
+- vibe#9 ci: Cancel superseded runs on the same branch
+- vibe#9 contrib: Fix an unreachable return that left `.c`/`.cpp` module names unstripped in circular-dependencies.py
+- vibe#9 test: Record the cycles the repaired circular-dependencies checker finds
 
 ### Misc
 
