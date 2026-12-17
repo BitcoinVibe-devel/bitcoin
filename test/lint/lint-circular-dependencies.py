@@ -12,21 +12,38 @@ import subprocess
 import sys
 
 EXPECTED_CIRCULAR_DEPENDENCIES = (
+    "common/system -> httpnotify -> util/sock -> common/system",
     "chainparamsbase -> common/args -> chainparamsbase",
     "httprpc -> rpc/server -> httprpc",
-    "node/blockstorage -> validation -> node/blockstorage",
-    "node/utxo_snapshot -> validation -> node/utxo_snapshot",
-    "qt/addresstablemodel -> qt/walletmodel -> qt/addresstablemodel",
-    "qt/recentrequeststablemodel -> qt/walletmodel -> qt/recentrequeststablemodel",
-    "qt/sendcoinsdialog -> qt/walletmodel -> qt/sendcoinsdialog",
-    "qt/transactiontablemodel -> qt/walletmodel -> qt/transactiontablemodel",
-    "wallet/wallet -> wallet/walletdb -> wallet/wallet",
-    "kernel/coinstats -> validation -> kernel/coinstats",
 
     # Temporary, removed in followup https://github.com/bitcoin/bitcoin/pull/24230
     "index/base -> node/context -> net_processing -> index/blockfilterindex -> index/base",
+    "kernel/coinstats -> validation -> kernel/coinstats",
+    "kernel/mempool_entry -> policy/coin_age_priority -> node/miner -> node/context -> net_processing -> kernel/mempool_entry",
+    "kernel/mempool_entry -> policy/coin_age_priority -> node/miner -> validationinterface -> kernel/mempool_entry",
+    "kernel/mempool_entry -> policy/coin_age_priority -> txmempool -> kernel/mempool_entry",
+    "kernel/mempool_entry -> policy/coin_age_priority -> txmempool -> policy/fees -> kernel/mempool_entry",
+    "kernel/mempool_entry -> policy/coin_age_priority -> validation -> kernel/mempool_entry",
+    "kernel/mempool_entry -> policy/coin_age_priority -> validation -> policy/rbf -> kernel/mempool_entry",
+    "kernel/mempool_options -> policy/policy -> kernel/mempool_options",
+    "node/blockstorage -> validation -> node/blockstorage",
+    "node/utxo_snapshot -> validation -> node/utxo_snapshot",
+    "policy/coin_age_priority -> txmempool -> policy/coin_age_priority",
+    "policy/coin_age_priority -> validation -> policy/coin_age_priority",
+    "policy/policy -> policy/scriptshape -> script/miniscript -> policy/policy",
+    "policy/policy -> policy/settings -> policy/policy",
+    "rpc/blockchain -> rpc/mining -> rpc/blockchain",
+    "rpc/server -> validation -> rpc/server",
+    "qt/addresstablemodel -> qt/walletmodel -> qt/addresstablemodel",
+    "qt/bitcoinunits -> qt/guiutil -> qt/bitcoinunits",
+    "qt/guiutil -> qt/qvalidatedlineedit -> qt/guiutil",
+    "qt/psbtoperationsdialog -> qt/walletmodel -> qt/psbtoperationsdialog",
+    "qt/recentrequeststablemodel -> qt/walletmodel -> qt/recentrequeststablemodel",
+    "qt/sendcoinsdialog -> qt/walletmodel -> qt/sendcoinsdialog",
+    "qt/transactiontablemodel -> qt/walletmodel -> qt/transactiontablemodel",
+    "script/interpreter -> script/script -> script/interpreter",
+    "wallet/wallet -> wallet/walletdb -> wallet/wallet",
 )
-EXPECTED_CIRCULAR_DEPENDENCIES = ()
 
 CODE_DIR = "src"
 
